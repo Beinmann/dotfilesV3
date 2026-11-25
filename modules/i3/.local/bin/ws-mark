@@ -14,7 +14,7 @@
 # --rofi (the "Mark this window as named workspace" launcher entry) lists the
 # open named workspaces, then the registry ones that are not open; typing
 # any other valid name creates a new one (and asks for an optional title).
-# The focused window moves to ws:<name>; errors go to notify-send. Picking
+# The window focused when it was called moves to ws:<name>; errors go to notify-send. Picking
 # an existing name keeps its registry line.
 #
 # It switches via i3_switch_workspace.sh, so $mod+Tab goes back to where you were.
@@ -49,6 +49,13 @@ done
 have_i3() { command -v i3-msg >/dev/null 2>&1 && i3-msg -t get_version >/dev/null 2>&1; }
 have_i3 || fail "i3 is not reachable (i3-msg -t get_version failed)."
 [[ $rofi_mode == 1 || ( -t 0 && -t 1 ) ]] || fail "needs a terminal."
+
+# Remember the focused window now: the picker (rofi) can change focus, and
+# moving "the focused container" afterwards may hit another window.
+con_id=$(i3-msg -t get_tree 2>/dev/null |
+  jq -r '[recurse(.nodes[]?, .floating_nodes[]?) | select(.focused)] | .[0].id // empty' 2>/dev/null || true)
+[[ "$con_id" =~ ^[0-9]+$ ]] || con_id=
+target=; [[ -n "$con_id" ]] && target="[con_id=$con_id] "
 
 valid='^[A-Za-z0-9_-]{1,16}$'
 name="${1:-}"; title="${2:-}"
@@ -98,6 +105,6 @@ fi
 
 # Move the window, then switch with the shared script, which also records the
 # workspace we came from for $mod+Tab (i3_goto_prev_workspace.sh).
-i3-msg "move container to workspace \"$ws\"" >/dev/null
+i3-msg "${target}move container to workspace \"$ws\"" >/dev/null
 "$HOME/.config/i3/scripts/i3_switch_workspace.sh" "$ws" >/dev/null
 echo "Window is now $kind \"$name\" (workspace $ws)."
