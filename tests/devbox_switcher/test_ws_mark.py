@@ -45,6 +45,7 @@ class WsMarkTest(unittest.TestCase):
             f.write(f'#!/bin/sh\n[ {1 if i3_up else 0} = 1 ] || exit 1\n'
                     f'[ "$2" = get_version ] && exit 0\n'
                     f'[ "$2" = get_workspaces ] && exec cat {data}\n'
+                    f'[ "$2" = get_tree ] && exec cat {self.dir}/tree.json 2>/dev/null\n'
                     f'echo "$*" >> {self.log}\n')
         os.chmod(os.path.join(self.dir, "i3-msg"), 0o755)
 
@@ -110,6 +111,18 @@ class WsMarkTest(unittest.TestCase):
         self.assertIn('move container to workspace "ws:old"', self.i3_calls())
         self.assertEqual([l[0] for l in self.registry_lines()], ["old", "run"])
         self.assertEqual(self.registry_lines()[0][1], "/p/old")  # line kept
+
+    def test_rofi_moves_the_window_focused_before_the_picker(self):
+        tree = {"id": 1, "focused": False, "nodes": [
+            {"id": 2, "focused": False, "nodes": [{"id": 3, "focused": False, "nodes": []},
+                                                  {"id": 4, "focused": True, "nodes": []}]}],
+            "floating_nodes": []}
+        with open(os.path.join(self.dir, "tree.json"), "w") as f:
+            json.dump(tree, f)
+        self.fake_rofi("old")
+        self.write_registry("old")
+        self.assertEqual(self.run_rofi()[0], 0)
+        self.assertIn('[con_id=4] move container to workspace "ws:old"', self.i3_calls())
 
     def test_rofi_open_devbox_can_receive_another_window(self):
         self.set_workspaces([{"name": "10", "focused": True}, {"name": "ws:run"}])
