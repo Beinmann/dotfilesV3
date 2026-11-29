@@ -52,9 +52,11 @@ class VetTest(unittest.TestCase):
         with open(self.sample, "w") as f:
             f.write("echo hello\n")
 
-    def run_vet(self, *args, stdin="", label="ok", env_extra=None, key="sk-or-test"):
+    def run_vet(self, *args, stdin="", label="ok", env_extra=None, key="sk-or-test", cwd=None):
         env = {
             "PATH": f"{self.dir}:/usr/bin:/bin",
+            "HOME": self.dir,
+            "GIT_CEILING_DIRECTORIES": os.path.dirname(self.dir),
             "VET_SECRETS_DIR": self.secrets,
             "FAKE_CURL_LOG": self.log,
             "FAKE_CURL_RESPONSE": response(label),
@@ -64,7 +66,7 @@ class VetTest(unittest.TestCase):
         env.update(env_extra or {})
         # new session: no controlling terminal, so a missing key cannot prompt
         return subprocess.run(["bash", SCRIPT, *args], input=stdin, env=env,
-                              capture_output=True, text=True, start_new_session=True)
+                              capture_output=True, text=True, start_new_session=True, cwd=cwd)
 
     def body(self, *args, stdin="", env_extra=None):
         r = self.run_vet("--dry-run", *args, stdin=stdin, key=None, env_extra=env_extra)
@@ -131,6 +133,101 @@ class VetTest(unittest.TestCase):
         r = self.run_vet(self.sample, env_extra={"FAKE_CURL_RESPONSE": '{"error":{"message":"bad key"}}'})
         self.assertEqual(r.returncode, 4)
         self.assertIn("bad key", r.stderr)
+
+    # --- git mode -----------------------------------------------------------
+    def git(self, repo, *args):
+        env = {"PATH": "/usr/bin:/bin", "HOME": self.dir,
+               "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+               "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
+
+    def make_repo(self, commits=12):
+        """`commits` small commits of app.sh, then one commit that also adds a
+        lock file and a binary."""
+        repo = os.path.join(self.dir, "repo")
+        os.makedirs(repo)
+        self.git(repo, "init", "-q", "-b", "main")
+        for n in range(commits):
+            with open(os.path.join(repo, "app.sh"), "w") as f:
+                f.write(f"echo version {n}\n")
+            self.git(repo, "add", "-A")
+            self.git(repo, "commit", "-q", "-m", f"c{n}")
+        with open(os.path.join(repo, "app.sh"), "w") as f:
+            f.write("echo final\n")
+        with open(os.path.join(repo, "package-lock.json"), "w") as f:
+            f.write("{}\n")
+        with open(os.path.join(repo, "data.bin"), "wb") as f:
+            f.write(b"\x00\x01\x02\x00")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "final")
+        return repo
+
+    def headers(self, r):
+        return [l for l in r.stdout.splitlines() if l.startswith("--- ")]
+
+    def test_git_default_is_head_and_skips_binary_and_lock(self):
+        repo = self.make_repo()
+        r = self.run_vet("--git", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.headers(r)), 1)
+        self.assertIn("HEAD:app.sh", r.stdout)
+        self.assertIn("+echo final", r.stdout)
+        self.assertIn("skipped 2 binary/lock file(s)", r.stderr)
+
+    def test_git_revision_spellings(self):
+        repo = self.make_repo()
+        for rev, expect in (("HEAD", "echo final"), ("HEAD~", "echo version 11"),
+                            ("HEAD~~", "echo version 10"), ("HEAD~10", "echo version 2"),
+                            ("main", "echo final")):
+            with self.subTest(rev=rev):
+                r = self.run_vet("--git", rev, "--dry-run", cwd=repo, key=None)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn(f"{rev}:app.sh", r.stdout)
+                self.assertIn(f"+{expect}", r.stdout)
+
+    def test_git_range(self):
+        repo = self.make_repo()
+        r = self.run_vet("--git", "HEAD~3..HEAD", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.headers(r)), 1)
+        self.assertIn("-echo version 9", r.stdout)
+        self.assertIn("+echo final", r.stdout)
+
+    def test_git_merge_commit_diffs_against_first_parent(self):
+        repo = self.make_repo(commits=2)
+        self.git(repo, "checkout", "-q", "-b", "feature")
+        with open(os.path.join(repo, "feature.sh"), "w") as f:
+            f.write("echo from feature\n")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "feature work")
+        self.git(repo, "checkout", "-q", "main")
+        self.git(repo, "merge", "-q", "--no-ff", "-m", "merge feature", "feature")
+        r = self.run_vet("--git", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.headers(r)), 1)
+        self.assertIn("HEAD:feature.sh", r.stdout)
+        self.assertIn("+echo from feature", r.stdout)
+
+    def test_git_before_other_options(self):
+        repo = self.make_repo()
+        r = self.run_vet("--git", "-c", "release prep", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("release prep", r.stdout)
+        self.assertIn("HEAD:app.sh", r.stdout)
+
+    def test_git_label_and_exit_code(self):
+        repo = self.make_repo()
+        r = self.run_vet("--git", "HEAD~", cwd=repo, label="block")
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("HEAD~:app.sh: BLOCK", r.stdout)
+
+    def test_git_errors_exit_4(self):
+        repo = self.make_repo(commits=1)
+        self.assertEqual(self.run_vet("--git", "no-such-rev", cwd=repo).returncode, 4)
+        self.assertEqual(self.run_vet("--git", "HEAD~50", cwd=repo).returncode, 4)
+        self.assertEqual(self.run_vet("--git", self.sample, cwd=repo).returncode, 4)
+        self.assertEqual(self.run_vet("--git", cwd=self.dir).returncode, 4)  # not a repo
+        self.assertEqual(self.run_vet("--git", "HEAD", "--", self.sample, cwd=repo).returncode, 4)
 
     # --- key lookup ---------------------------------------------------------
     def write_keyfile(self, key):
