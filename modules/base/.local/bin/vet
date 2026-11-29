@@ -9,7 +9,11 @@
 #   vet -c "what it should do" FILE      add context (or -C notes.txt)
 #   vet --git [REV]                check what a commit changed (default HEAD; a branch,
 #                                  tag or range like main..feature works too). One request
-#                                  per changed file; binaries, lock files and generated/minified files are skipped.
+#                                  with the whole diff, so the model sees how the files fit
+#                                  together; binaries, lock files and generated/minified files
+#                                  are skipped.
+#   vet --git [REV] --per-file     same, but one request per changed file (for big diffs, or
+#                                  to see which file triggered a verdict)
 #   vet --model MODEL ...          other decision model (or $VET_MODEL)
 #   vet --dry-run ...              print the request, send nothing
 #
@@ -31,6 +35,8 @@ NOSTORE="$SECRETS_DIR/no-store"
 
 DRY=0
 GIT=0
+PERFILE=0
+COMBINED=0
 REV=HEAD
 CONTEXT=""
 FILES=()
@@ -44,13 +50,15 @@ while [ $# -gt 0 ]; do
     -C) [ $# -ge 2 ] || die "-C needs a file"; [ -r "$2" ] || die "cannot read: $2"; CONTEXT="$(cat "$2")"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     --git) GIT=1; if [ $# -ge 2 ] && [ "${2#-}" = "$2" ]; then REV="$2"; shift 2; else shift; fi ;;
-    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
+    --per-file) PERFILE=1; shift ;;
+    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
     --) shift; FILES+=("$@"); break ;;
     -*) die "unknown option: $1" ;;
     *) FILES+=("$1"); shift ;;
   esac
 done
 
+[ "$PERFILE" -eq 0 ] || [ "$GIT" -eq 1 ] || die "--per-file only works with --git"
 command -v jq >/dev/null || die "jq is required"
 command -v curl >/dev/null || die "curl is required"
 
@@ -99,6 +107,13 @@ if [ "$GIT" -eq 1 ]; then
   done < <(git_diff --numstat)
   [ "$skipped" -eq 0 ] || echo "vet: skipped $skipped binary/lock/generated file(s)" >&2
   [ ${#NAMES[@]} -gt 0 ] || die "nothing to check in $REV"
+  if [ "$PERFILE" -eq 0 ] && [ ${#NAMES[@]} -gt 1 ]; then
+    COMBINED=1; NFILES=${#NAMES[@]}
+    all=""
+    for i in "${!CODES[@]}"; do all+="${CODES[$i]}"$'\n'; done
+    NAMES=("$REV ($NFILES files)"); CODES=("$all")
+    echo "vet: checking $NFILES files in one request (--per-file for one request each)" >&2
+  fi
 elif [ ${#FILES[@]} -gt 0 ]; then
   for f in "${FILES[@]}"; do
     [ -r "$f" ] || die "cannot read: $f"
@@ -231,5 +246,8 @@ for i in "${!NAMES[@]}"; do
 done
 
 [ "$DRY" -eq 1 ] && exit 0
+if [ "$COMBINED" -eq 1 ] && [ "$WORST" != ok ]; then
+  echo "vet: use --per-file to see which file triggered this" >&2
+fi
 [ "$ERR" -eq 1 ] && exit 4
 case "$WORST" in ok) exit 0 ;; suspicious) exit 1 ;; block) exit 2 ;; unsure) exit 3 ;; esac

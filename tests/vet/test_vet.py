@@ -174,6 +174,44 @@ class VetTest(unittest.TestCase):
         self.assertIn("+echo final", r.stdout)
         self.assertIn("skipped 2 binary/lock/generated file(s)", r.stderr)
 
+    def make_multi(self):
+        repo = self.make_repo(commits=1)
+        for n in ("a", "b"):
+            with open(os.path.join(repo, f"{n}.sh"), "w") as f:
+                f.write(f"echo {n}\n")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "two files")
+        return repo
+
+    def test_git_multiple_files_one_request_by_default(self):
+        repo = self.make_multi()
+        r = self.run_vet("--git", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.headers(r)), 1)
+        self.assertIn("HEAD (2 files)", r.stdout)
+        self.assertIn("+echo a", r.stdout)
+        self.assertIn("+echo b", r.stdout)
+
+    def test_git_per_file_flag_splits_requests(self):
+        repo = self.make_multi()
+        r = self.run_vet("--git", "--per-file", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.headers(r)), 2)
+        self.assertIn("HEAD:a.sh", r.stdout)
+        self.assertIn("HEAD:b.sh", r.stdout)
+
+    def test_git_combined_output_and_hint(self):
+        repo = self.make_multi()
+        r = self.run_vet("--git", cwd=repo, label="ok")
+        self.assertEqual(r.stdout.count("\n"), 1, r.stdout)
+        self.assertIn("HEAD (2 files): ", r.stdout)
+        r = self.run_vet("--git", cwd=repo, label="suspicious")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("--per-file", r.stderr)
+
+    def test_per_file_without_git_is_an_error(self):
+        self.assertEqual(self.run_vet("--per-file", self.sample).returncode, 4)
+
     def test_git_from_subdirectory(self):
         repo = self.make_repo()
         sub = os.path.join(repo, "src", "deep")
