@@ -209,6 +209,12 @@ class VetTest(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn("--per-file", r.stderr)
 
+    def test_time_hidden_unless_flag(self):
+        r = self.run_vet(self.sample)
+        self.assertNotIn("0.12s", r.stdout)
+        r = self.run_vet("--time", self.sample)
+        self.assertIn("0.12s", r.stdout)
+
     def test_per_file_without_git_is_an_error(self):
         self.assertEqual(self.run_vet("--per-file", self.sample).returncode, 4)
 

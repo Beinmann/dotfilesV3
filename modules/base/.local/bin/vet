@@ -15,6 +15,7 @@
 #   vet --git [REV] --per-file     same, but one request per changed file (for big diffs, or
 #                                  to see which file triggered a verdict)
 #   vet --model MODEL ...          other decision model (or $VET_MODEL)
+#   vet --time ...                 also show how long each request took
 #   vet --dry-run ...              print the request, send nothing
 #
 # Never reads the clipboard. Use it explicitly:  xclip -o -selection clipboard | vet
@@ -36,6 +37,7 @@ NOSTORE="$SECRETS_DIR/no-store"
 DRY=0
 GIT=0
 PERFILE=0
+SHOWTIME=0
 COMBINED=0
 REV=HEAD
 CONTEXT=""
@@ -51,7 +53,8 @@ while [ $# -gt 0 ]; do
     --dry-run) DRY=1; shift ;;
     --git) GIT=1; if [ $# -ge 2 ] && [ "${2#-}" = "$2" ]; then REV="$2"; shift 2; else shift; fi ;;
     --per-file) PERFILE=1; shift ;;
-    -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
+    --time) SHOWTIME=1; shift ;;
+    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
     --) shift; FILES+=("$@"); break ;;
     -*) die "unknown option: $1" ;;
     *) FILES+=("$1"); shift ;;
@@ -225,6 +228,7 @@ for i in "${!NAMES[@]}"; do
   meta="${out##*$'\n'}"; resp="${out%$'\n'*}"
   http="${meta%% *}"; secs="${meta##* }"
   secs="$(printf '%.2f' "$secs" 2>/dev/null || echo "$secs")"
+  tm=""; [ "$SHOWTIME" -eq 1 ] && tm="  ${secs}s"
 
   label="$(jq -r '.answers.verdict.choice // empty' <<<"$resp" 2>/dev/null)"
   if [ "$http" != "200" ] || [ -z "$label" ]; then
@@ -235,12 +239,12 @@ for i in "${!NAMES[@]}"; do
   prefix=""; [ "$MULTI" -eq 1 ] && prefix="${NAMES[$i]}: "
   if [ "$label" = "ok" ]; then
     conf="$(jq -r '.answers.verdict.confidence // "?"' <<<"$resp")"
-    echo "${prefix}${GREEN}●${RESET} ok  confidence ${conf}  ${secs}s"
+    echo "${prefix}${GREEN}●${RESET} ok  confidence ${conf}${tm}"
   else
     detail="$(jq -r '.answers.verdict as $v
       | "confidence \($v.confidence)  (" + ([$v.probabilities | to_entries | sort_by(-.value)[] | select(.value > 0) | "\(.key) \(.value)"] | join(", ")) + ")"' <<<"$resp")"
     cost="$(jq -r '.usage.cost // "?"' <<<"$resp")"
-    echo "${prefix}${label^^}  ${detail}  ${secs}s  \$${cost}"
+    echo "${prefix}${label^^}  ${detail}${tm}  \$${cost}"
   fi
   [ "$(sev "$label")" -gt "$(sev "$WORST")" ] && WORST="$label"
 done
