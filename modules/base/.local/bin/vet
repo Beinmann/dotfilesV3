@@ -133,6 +133,11 @@ build_body() { # $1 = code
 # ---- key --------------------------------------------------------------------
 KEY=""
 
+setup_hint() {
+  echo "vet: cannot write $SECRETS_DIR. One-time setup:" >&2
+  echo "  sudo mkdir -p /etc/secrets && sudo chown \"\$USER\" /etc/secrets && sudo chmod 700 /etc/secrets" >&2
+}
+
 store_key() {
   local ans
   [ -e "$NOSTORE" ] && return 0
@@ -145,14 +150,15 @@ store_key() {
         chmod 600 "$KEYFILE"
         echo "stored: $KEYFILE" >&2
       else
-        echo "vet: cannot write $SECRETS_DIR; not stored. One-time setup:" >&2
-        echo "  sudo mkdir -p /etc/secrets && sudo chown \"\$USER\" /etc/secrets && sudo chmod 700 /etc/secrets" >&2
+        setup_hint
+        echo "vet: key not stored" >&2
       fi ;;
     3)
       if mkdir -p "$SECRETS_DIR" 2>/dev/null && chmod 700 "$SECRETS_DIR" 2>/dev/null && : >"$NOSTORE" 2>/dev/null; then
         echo "ok, will not ask again (delete $NOSTORE to reset)" >&2
       else
-        echo "vet: cannot write $SECRETS_DIR; will ask again next time" >&2
+        setup_hint
+        echo "vet: could not save the choice; will ask again next time" >&2
       fi ;;
     *) ;;
   esac
