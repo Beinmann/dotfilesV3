@@ -172,7 +172,7 @@ class VetTest(unittest.TestCase):
         self.assertEqual(len(self.headers(r)), 1)
         self.assertIn("HEAD:app.sh", r.stdout)
         self.assertIn("+echo final", r.stdout)
-        self.assertIn("skipped 2 binary/lock file(s)", r.stderr)
+        self.assertIn("skipped 2 binary/lock/generated file(s)", r.stderr)
 
     def test_git_from_subdirectory(self):
         repo = self.make_repo()
@@ -186,6 +186,31 @@ class VetTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("HEAD:src/deep/mod.sh", r.stdout)
         self.assertIn("+echo nested", r.stdout)
+
+    def test_large_input_is_not_limited_by_argv(self):
+        big = os.path.join(tempfile.mkdtemp(), "big.txt")
+        with open(big, "w") as f:
+            f.write("a" * 400000 + "\n")
+        r = self.run_vet("--dry-run", big, key=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("Argument list too long", r.stderr)
+        self.assertIn("big.txt", r.stdout)
+
+    def test_git_skips_minified_and_long_line_files(self):
+        repo = self.make_repo()
+        with open(os.path.join(repo, "x.min.js"), "w") as f:
+            f.write("var a=1;\n")
+        with open(os.path.join(repo, "bundle.js"), "w") as f:
+            f.write("var a=" + "1," * 3000 + "0;\n")
+        with open(os.path.join(repo, "real.sh"), "w") as f:
+            f.write("echo real\n")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "gen")
+        r = self.run_vet("--git", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.headers(r)), 1)
+        self.assertIn("HEAD:real.sh", r.stdout)
+        self.assertIn("skipped 2 binary/lock/generated file(s)", r.stderr)
 
     def test_git_revision_spellings(self):
         repo = self.make_repo()

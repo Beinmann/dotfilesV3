@@ -9,7 +9,7 @@
 #   vet -c "what it should do" FILE      add context (or -C notes.txt)
 #   vet --git [REV]                check what a commit changed (default HEAD; a branch,
 #                                  tag or range like main..feature works too). One request
-#                                  per changed file; binaries and lock files are skipped.
+#                                  per changed file; binaries, lock files and generated/minified files are skipped.
 #   vet --model MODEL ...          other decision model (or $VET_MODEL)
 #   vet --dry-run ...              print the request, send nothing
 #
@@ -86,12 +86,18 @@ if [ "$GIT" -eq 1 ]; then
     case "${path##*/}" in
       package-lock.json|yarn.lock|pnpm-lock.yaml|Cargo.lock|poetry.lock|Pipfile.lock|composer.lock|go.sum|*.lock)
         skipped=$((skipped + 1)); continue ;;
+      *.min.js|*.min.css|*.min.mjs|*.map|*.bundle.js)  # generated / minified
+        skipped=$((skipped + 1)); continue ;;
     esac
     d="$(git_diff -- "$path")"
     [ -n "$d" ] || continue
+    # generated-looking content: a very long line (minified) or a huge diff
+    if [ "${#d}" -gt 400000 ] || printf '%s\n' "$d" | awk 'length($0) > 3000 { f = 1; exit } END { exit !f }'; then
+      skipped=$((skipped + 1)); continue
+    fi
     NAMES+=("$REV:$path"); CODES+=("$d")
   done < <(git_diff --numstat)
-  [ "$skipped" -eq 0 ] || echo "vet: skipped $skipped binary/lock file(s)" >&2
+  [ "$skipped" -eq 0 ] || echo "vet: skipped $skipped binary/lock/generated file(s)" >&2
   [ ${#NAMES[@]} -gt 0 ] || die "nothing to check in $REV"
 elif [ ${#FILES[@]} -gt 0 ]; then
   for f in "${FILES[@]}"; do
@@ -114,7 +120,8 @@ done
 
 # ---- request ----------------------------------------------------------------
 build_body() { # $1 = code
-  jq -n --arg model "$MODEL" --arg code "$1" --arg ctx "$CONTEXT" '{
+  # code and context go in via files, not --arg: one argv string is capped at ~128 KB
+  jq -n --arg model "$MODEL" --rawfile code <(printf '%s' "$1") --rawfile ctx <(printf '%s' "$CONTEXT") '{
     model: $model,
     state: ({ code: $code } + (if $ctx != "" then { context: $ctx } else {} end)),
     questions: {
@@ -190,7 +197,7 @@ sev() { case "$1" in ok) echo 0 ;; suspicious) echo 1 ;; unsure) echo 2 ;; block
 ERR=0
 
 for i in "${!NAMES[@]}"; do
-  body="$(build_body "${CODES[$i]}")"
+  body="$(build_body "${CODES[$i]}")" && [ -n "$body" ] || { echo "vet: failed to build request for ${NAMES[$i]}" >&2; ERR=1; continue; }
   if [ "$DRY" -eq 1 ]; then
     echo "--- ${NAMES[$i]} (dry run, model $MODEL) ---"; echo "$body"; continue
   fi
