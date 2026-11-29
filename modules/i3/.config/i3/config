@@ -85,8 +85,6 @@ assign [class="obsidian"] 40
 assign [class="bitwarden"] 50
 assign [class="discord"] 44
 assign [class="firefox"] 20
-for_window [class="firefox" title=".*Calendar.*"] move to workspace 60
-for_window [class="firefox" title=".*ChatGPT.*"] move to workspace 22
 # the devbox switcher is its own tilix process with a distinct class, so it
 # is not tiled like regular terminals
 for_window [class="devbox_switcher"] floating enable, resize set 70 ppt 250 px, move position center
