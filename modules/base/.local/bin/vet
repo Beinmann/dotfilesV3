@@ -58,7 +58,9 @@ command -v curl >/dev/null || die "curl is required"
 NAMES=()
 CODES=()
 
-git_diff() { # extra args go after the revision
+git_diff() { # extra args go after the revision; run from the repo root so numstat paths resolve
+  local top; top="$(git rev-parse --show-toplevel)" || return 1
+  cd "$top" || return 1
   if [ "$RANGE" -eq 1 ]; then
     git -c core.quotepath=off diff --no-renames --diff-filter=ACMR -U5 "$DIFFREV" "$@"
   else

@@ -174,6 +174,19 @@ class VetTest(unittest.TestCase):
         self.assertIn("+echo final", r.stdout)
         self.assertIn("skipped 2 binary/lock file(s)", r.stderr)
 
+    def test_git_from_subdirectory(self):
+        repo = self.make_repo()
+        sub = os.path.join(repo, "src", "deep")
+        os.makedirs(sub)
+        with open(os.path.join(sub, "mod.sh"), "w") as f:
+            f.write("echo nested\n")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "nested")
+        r = self.run_vet("--git", "--dry-run", cwd=sub, key=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("HEAD:src/deep/mod.sh", r.stdout)
+        self.assertIn("+echo nested", r.stdout)
+
     def test_git_revision_spellings(self):
         repo = self.make_repo()
         for rev, expect in (("HEAD", "echo final"), ("HEAD~", "echo version 11"),
