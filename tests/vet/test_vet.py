@@ -14,7 +14,9 @@ import tempfile
 import unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-SCRIPT = os.path.join(REPO, "modules", "base", ".local", "bin", "vet")
+BIN = os.path.join(REPO, "modules", "base", ".local", "bin")
+SCRIPT = os.path.join(BIN, "vet")
+GIT_SCRIPT = os.path.join(BIN, "vet-git")
 
 FAKE_CURL = """#!/bin/sh
 cfg=""
@@ -52,7 +54,8 @@ class VetTest(unittest.TestCase):
         with open(self.sample, "w") as f:
             f.write("echo hello\n")
 
-    def run_vet(self, *args, stdin="", label="ok", env_extra=None, key="sk-or-test", cwd=None):
+    def run_vet(self, *args, stdin="", label="ok", env_extra=None, key="sk-or-test", cwd=None,
+                script=None):
         env = {
             "PATH": f"{self.dir}:/usr/bin:/bin",
             "HOME": self.dir,
@@ -65,7 +68,7 @@ class VetTest(unittest.TestCase):
             env["OPENROUTER_API_KEY"] = key
         env.update(env_extra or {})
         # new session: no controlling terminal, so a missing key cannot prompt
-        return subprocess.run(["bash", SCRIPT, *args], input=stdin, env=env,
+        return subprocess.run(["bash", script or SCRIPT, *args], input=stdin, env=env,
                               capture_output=True, text=True, start_new_session=True, cwd=cwd)
 
     def body(self, *args, stdin="", env_extra=None):
@@ -208,6 +211,27 @@ class VetTest(unittest.TestCase):
         r = self.run_vet("--git", cwd=repo, label="suspicious")
         self.assertEqual(r.returncode, 1)
         self.assertIn("--per-file", r.stderr)
+
+    def test_vet_git_direct_and_via_symlink(self):
+        repo = self.make_multi()
+        r = self.run_vet("--dry-run", cwd=repo, key=None, script=GIT_SCRIPT)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("HEAD (2 files)", r.stdout)
+        # symlinked as from ~/.local/bin: the library is found via the real path
+        bindir = os.path.join(self.dir, "linkbin")
+        os.makedirs(bindir)
+        for name in ("vet", "vet-git"):
+            os.symlink(os.path.join(BIN, name), os.path.join(bindir, name))
+        for name, args in (("vet-git", ()), ("vet", ("--git",))):
+            with self.subTest(name=name):
+                r = self.run_vet(*args, "--dry-run", cwd=repo, key=None,
+                                 script=os.path.join(bindir, name))
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("HEAD (2 files)", r.stdout)
+
+    def test_git_only_flags_rejected_by_plain_vet(self):
+        for flag in ("--per-file", "--combined"):
+            self.assertEqual(self.run_vet(flag, self.sample).returncode, 4)
 
     def test_time_hidden_unless_flag(self):
         r = self.run_vet(self.sample)
