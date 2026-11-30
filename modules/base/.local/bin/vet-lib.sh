@@ -128,7 +128,7 @@ get_key() {
 # send every request, print labels, then exit with the worst label's code
 vet_finish() {
   [ "$DRY" -eq 1 ] || get_key
-  if [ -t 1 ]; then GREEN=$'\033[32m'; RESET=$'\033[0m'; else GREEN=""; RESET=""; fi
+  if [ -t 1 ]; then GREEN=$'\033[32m'; YELLOW=$'\033[33m'; RESET=$'\033[0m'; else GREEN=""; YELLOW=""; RESET=""; fi
   MULTI=0; { [ ${#NAMES[@]} -gt 1 ] || [ "$VET_GIT" -eq 1 ]; } && MULTI=1
   WORST=ok   # tracked as: ok < suspicious < unsure < block
   sev() { case "$1" in ok) echo 0 ;; suspicious) echo 1 ;; unsure) echo 2 ;; block) echo 3 ;; *) echo 0 ;; esac; }
@@ -156,7 +156,13 @@ vet_finish() {
       ERR=1; continue
     fi
 
-    prefix=""; [ "$MULTI" -eq 1 ] && prefix="${NAMES[$i]}: "
+    prefix=""
+    if [ "$MULTI" -eq 1 ]; then
+      nm="${NAMES[$i]}"; tok="${nm%%[ :]*}"
+      # like git log: a commit hash is yellow (only on a terminal)
+      if [ -n "$YELLOW" ] && [[ "$tok" =~ ^[0-9a-f]{7,40}$ ]]; then nm="${YELLOW}${tok}${RESET}${nm#"$tok"}"; fi
+      prefix="$nm: "
+    fi
     if [ "$label" = "ok" ]; then
       conf="$(jq -r '.answers.verdict.confidence // "?"' <<<"$resp")"
       echo "${prefix}${GREEN}●${RESET} ok  confidence ${conf}${tm}"
