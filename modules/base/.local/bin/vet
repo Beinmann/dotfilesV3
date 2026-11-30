@@ -14,6 +14,9 @@
 #   vet --git A..B                 a range: expands to its commits (merges left out), oldest
 #   vet --git R1 R2 R3             first; several revs work too. One request and one label per
 #                                  commit, then a final "overall" line with the worst label.
+#                                  A commit whose diff is over ~32 KB (Jev gets unreliable
+#                                  beyond that) is switched to per-file automatically, with a
+#                                  note on stderr; with --combined you only get the warning.
 #   vet --git ... --combined       instead vet all changes of the given commits in ONE request
 #                                  (a single range A..B is then its net diff)
 #   vet --git [REV] --per-file     one request per changed file (to see which file triggered a
@@ -60,7 +63,7 @@ while [ $# -gt 0 ]; do
     --combined) COMBINED=1; shift ;;
     --per-file) PERFILE=1; shift ;;
     --time) SHOWTIME=1; shift ;;
-    -h|--help) sed -n '2,31p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,34p' "$0"; exit 0 ;;
     --) shift; [ $# -eq 0 ] || DASHFILES=1; FILES+=("$@"); break ;;
     -*) die "unknown option: $1" ;;
     *) FILES+=("$1"); shift ;;
@@ -79,6 +82,7 @@ NAMES=()
 CODES=()
 
 SPLIT_HINT=0
+MAXLEN=32000  # Jev gets unreliable above ~32 KB of input
 NCOMMITS=0
 
 git_diff() { # extra args go after the revision; run from the repo root so numstat paths resolve
@@ -161,9 +165,13 @@ if [ "$GIT" -eq 1 ]; then
       POOLFILES=$((POOLFILES + ${#LNAMES[@]})); POOLNAME="$LABEL"; [ -n "$POOLFIRST" ] || POOLFIRST="${LNAMES[0]}"
       continue
     fi
-    if [ "$PERFILE" -eq 0 ] && [ ${#LNAMES[@]} -gt 1 ]; then
-      all=""
-      for i in "${!LCODES[@]}"; do all+="${LCODES[$i]}"$'\n'; done
+    all=""
+    for i in "${!LCODES[@]}"; do all+="${LCODES[$i]}"$'\n'; done
+    perfile=$PERFILE
+    if [ "$perfile" -eq 0 ] && [ ${#LNAMES[@]} -gt 1 ] && [ "${#all}" -gt "$MAXLEN" ]; then
+      perfile=1; echo "vet: $LABEL diff is over ~32 KB; checking per file instead" >&2
+    fi
+    if [ "$perfile" -eq 0 ] && [ ${#LNAMES[@]} -gt 1 ]; then
       NAMES+=("$LABEL (${#LNAMES[@]} files)"); CODES+=("$all"); SPLIT_HINT=1
       [ ${#UNITS[@]} -gt 1 ] || echo "vet: checking ${#LNAMES[@]} files in one request (--per-file for one request each)" >&2
     else
@@ -197,7 +205,7 @@ fi
 
 for i in "${!CODES[@]}"; do
   [ -n "${CODES[$i]}" ] || die "empty input: ${NAMES[$i]}"
-  if [ "${#CODES[$i]}" -gt 32000 ]; then
+  if [ "${#CODES[$i]}" -gt "$MAXLEN" ]; then
     echo "vet: ${NAMES[$i]} is over ~32 KB; Jev's long-input mode is slower and less accurate" >&2
   fi
 done

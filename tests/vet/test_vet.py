@@ -311,6 +311,36 @@ class VetTest(unittest.TestCase):
         self.assertIn("+echo version 10", r.stdout)
         self.assertIn("+echo final", r.stdout)
 
+    def make_big(self):
+        repo = self.make_repo(commits=1)
+        for n in ("a", "b"):
+            with open(os.path.join(repo, f"{n}.sh"), "w") as f:
+                f.write("".join(f"echo {n} line {i}\n" for i in range(1500)))
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "big")
+        return repo
+
+    def test_git_big_commit_auto_per_file(self):
+        repo = self.make_big()
+        r = self.run_vet("--git", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.headers(r)), 2)
+        self.assertIn("over ~32 KB; checking per file", r.stderr)
+        self.assertNotIn("long-input mode", r.stderr)
+
+    def test_git_big_commit_per_commit_in_multi_mode(self):
+        repo = self.make_big()
+        r = self.run_vet("--git", "HEAD~2..HEAD", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(len(self.headers(r)), 3)  # small commit, then big one split in two
+        self.assertEqual(r.stderr.count("checking per file"), 1)
+
+    def test_git_big_commit_combined_only_warns(self):
+        repo = self.make_big()
+        r = self.run_vet("--git", "--combined", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(len(self.headers(r)), 1)
+        self.assertNotIn("checking per file", r.stderr)
+        self.assertIn("long-input mode", r.stderr)
+
     def test_combined_errors(self):
         repo = self.make_repo()
         self.assertEqual(self.run_vet("--combined", self.sample).returncode, 4)
