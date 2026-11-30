@@ -21,6 +21,7 @@ NCOMMITS=0
 MAXLEN=32000  # Jev gets unreliable above ~32 KB of input
 ALLOW_SECRETS=0
 VET_HITS=0
+VET_NFILES=0  # files covered by the request(s); vet-git sets it, else one per input
 NAMES=()
 CODES=()
 
@@ -285,6 +286,13 @@ get_key() {
 # send every request, print labels, then exit with the worst label's code
 vet_finish() {
   [ "$DRY" -eq 1 ] || get_key
+  if [ "$DRY" -eq 0 ]; then  # one summary line per run (stderr), before anything leaves the machine
+    local nf="$VET_NFILES" bytes=0 host="${URL#*://}" j kb
+    [ "$nf" -gt 0 ] || nf=${#NAMES[@]}
+    for j in "${!CODES[@]}"; do bytes=$((bytes + ${#CODES[$j]} + ${#CONTEXT})); done
+    kb="$(awk -v b="$bytes" 'BEGIN { printf "%.1f", b / 1024 }')"
+    echo "vet: sending $nf file(s), $kb KB to ${host%%/*} ($MODEL)" >&2
+  fi
   if [ -t 1 ]; then GREEN=$'\033[32m'; YELLOW=$'\033[33m'; RESET=$'\033[0m'; else GREEN=""; YELLOW=""; RESET=""; fi
   MULTI=0; { [ ${#NAMES[@]} -gt 1 ] || [ "$VET_GIT" -eq 1 ]; } && MULTI=1
   WORST=ok   # tracked as: ok < suspicious < unsure < block

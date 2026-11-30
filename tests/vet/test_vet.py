@@ -771,6 +771,19 @@ class VetTest(unittest.TestCase):
         self.unapprove()
         self.assertEqual(self.run_vet(self.sample).returncode, 0)
 
+    # --- request summary ----------------------------------------------------
+    def test_summary_line_on_stderr_before_sending(self):
+        r = self.run_vet(self.sample)
+        self.assertIn("vet: sending 1 file(s), 0.0 KB to openrouter.ai (typesafe/jev-1.13)", r.stderr)
+        self.assertNotIn("sending", r.stdout)
+        self.assertNotIn("sk-or-test", r.stderr)
+        self.assertNotIn("sending", self.run_vet("--dry-run", self.sample, key=None).stderr)
+        repo = self.make_multi()
+        r = self.run_vet("--git", cwd=repo)
+        self.assertIn("vet: sending 2 file(s),", r.stderr)
+        r = self.run_vet("--git", "--combined", cwd=repo)
+        self.assertIn("vet: sending 2 file(s),", r.stderr)
+
     # --- key lookup ---------------------------------------------------------
     def write_keyfile(self, key):
         os.makedirs(self.secrets, exist_ok=True)

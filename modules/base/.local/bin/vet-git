@@ -226,6 +226,7 @@ for u in "${!UNITS[@]}"; do
     [ ${#UNITS[@]} -gt 1 ] || die "nothing to check in $REV"
     echo "vet: nothing to check in $LABEL" >&2; continue
   fi
+  VET_NFILES=$((VET_NFILES + ${#LNAMES[@]}))
   if [ "$COMBINED" -eq 1 ]; then
     [ ${#UNITS[@]} -eq 1 ] || POOL+="# commit $LABEL"$'\n'
     for i in "${!LCODES[@]}"; do POOL+="${LCODES[$i]}"$'\n'; done
