@@ -10,9 +10,15 @@
 #   vet --model MODEL ...          other decision model (or $VET_MODEL)
 #   vet --time ...                 also show how long each request took
 #   vet -v, --verbose ...          also show every choice with its probability, model, cost, tokens
-#   vet --dry-run ...              print the request, send nothing
+#   vet --dry-run ...              print the request, send nothing (the secret scan still runs)
+#   vet --allow-secrets ...        send even if the secret scan hits (see below)
 #   vet --git ARGS...              same as `vet-git ARGS...` (check what commits changed;
 #                                  see `vet-git --help`)
+#
+# Secret scan: before anything is sent, the text is scanned for obvious secrets (private key
+# blocks, sk-/AWS/GitHub/Slack/Google key shapes, JWTs, password/token/api_key = value lines;
+# obvious placeholders are ignored). On a hit it prints file:line and the kind (never the
+# value), sends nothing and exits 4. Best effort, not a guarantee. --allow-secrets overrides.
 #
 # Never reads the clipboard. Use it explicitly:  xclip -o -selection clipboard | vet
 #
@@ -57,13 +63,16 @@ if [ ${#FILES[@]} -gt 0 ]; then
   for f in "${FILES[@]}"; do
     [ -r "$f" ] || die "cannot read: $f"
     NAMES+=("$f"); CODES+=("$(cat "$f")")
+    vet_scan "$f" "${CODES[${#CODES[@]}-1]}" 0
   done
 else
   if [ -t 0 ]; then
     echo "Paste code, then press Ctrl-D:" >&2
   fi
   NAMES+=("input"); CODES+=("$(cat)")
+  vet_scan "input" "${CODES[0]}" 0
 fi
+vet_secrets_gate
 
 vet_check_inputs
 vet_finish

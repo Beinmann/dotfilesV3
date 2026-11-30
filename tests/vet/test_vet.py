@@ -589,6 +589,77 @@ class VetTest(unittest.TestCase):
         self.assertEqual(code, 4)
         self.assertNotIn("overall", out)
 
+    # --- secret scan --------------------------------------------------------
+    # Fake secrets are built from fragments so this file holds no key-like literal.
+    @staticmethod
+    def fakes():
+        a = "A1b2C3d4E5f6G7h8I9j0"
+        return {
+            "private key block": "-----" + "BEGIN RSA PRIV" + "ATE KEY-----",
+            "API key (sk-...)": "k = " + "s" + "k-" + "or-v1-" + a + a,
+            "AWS access key id": "id = " + "AK" + "IA" + "ABCDEFGHIJKLMNOP",
+            "GitHub token": "t = " + "gh" + "p_" + a + a[:16],
+            "Slack token": "t = " + "xo" + "xb-" + "1234567890-" + "abcdefghij",
+            "Google API key": "k = " + "AI" + "za" + "SyA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p",
+            "JWT": "t = " + "ey" + "JhbGciOiJIUzI1NiJ9." + "ey" + "Jzb21lIjoiZGF0YSJ9." + "abc123DEF456",
+            "secret-like assignment": "pass" + "word = " + '"hunter22hunter"',
+        }
+
+    def test_secret_scan_blocks_each_kind_and_hides_value(self):
+        for kind, text in self.fakes().items():
+            with self.subTest(kind=kind):
+                if os.path.exists(self.log):
+                    os.remove(self.log)
+                f = os.path.join(self.dir, "leaky.txt")
+                with open(f, "w") as fh:
+                    fh.write("# header\nok line\n" + text + "\n")
+                r = self.run_vet(f)
+                self.assertEqual(r.returncode, 4, r.stderr)
+                self.assertIn("leaky.txt:3", r.stderr)
+                self.assertIn(kind, r.stderr)
+                self.assertNotIn(text.split("= ")[-1].strip('"'), r.stderr)
+                self.assertFalse(os.path.exists(self.log))  # nothing sent
+                self.assertEqual(self.run_vet("--dry-run", f, key=None).returncode, 4)
+                ok = self.run_vet("--allow-secrets", f)
+                self.assertEqual(ok.returncode, 0, ok.stderr)
+
+    def test_secret_scan_env_style_and_stdin(self):
+        r = self.run_vet(stdin="DB_PASS" + "WORD=s3cr3tvalue99\n")
+        self.assertEqual(r.returncode, 4)
+        self.assertIn("input:1", r.stderr)
+        self.assertNotIn("s3cr3tvalue99", r.stderr)
+
+    def test_secret_scan_ignores_placeholders_and_plain_code(self):
+        k = "pass" + "word"
+        text = "\n".join([
+            f"{k} = ''", f"{k} = xxxxxxxxxxxx", f"{k}: <your-{k}>", f"{k}=${{PW_FROM_ENV}}",
+            f"{k} = os.environ['X_SECRET']", f"{k} = getpass()", f"{k} = args.{k}",
+            "token = " + "sk-" + "xxxxxxxxxxxxxxxxxxxxxxxx", "tokenizer = something_long_enough",
+            "max_token_count = 100000000", "risk-assessment-of-the-whole-system-here",
+        ]) + "\n"
+        r = self.run_vet(stdin=text)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_secret_scan_git_only_added_lines(self):
+        repo = self.make_repo(commits=1)
+        leak = "pass" + "word = " + '"hunter22hunter"'
+        with open(os.path.join(repo, "cfg.py"), "w") as f:
+            f.write("a = 1\n" + leak + "\nb = 2\n")
+        self.git(repo, "add", "-A"); self.git(repo, "commit", "-q", "-m", "add cfg")
+        r = self.run_vet("--git", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(r.returncode, 4)
+        self.assertIn("HEAD:cfg.py:2", r.stderr)
+        self.assertNotIn("hunter22hunter", r.stderr)
+        self.assertNotIn("--- HEAD", r.stdout)
+        self.assertEqual(self.run_vet("--git", "--allow-secrets", "--dry-run", cwd=repo,
+                                      key=None).returncode, 0)
+        # the next commit removes the line: removed lines do not count
+        with open(os.path.join(repo, "cfg.py"), "w") as f:
+            f.write("a = 1\nb = 2\n")
+        self.git(repo, "add", "-A"); self.git(repo, "commit", "-q", "-m", "drop leak")
+        r = self.run_vet("--git", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     # --- key lookup ---------------------------------------------------------
     def write_keyfile(self, key):
         os.makedirs(self.secrets, exist_ok=True)

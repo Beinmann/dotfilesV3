@@ -32,7 +32,13 @@
 #   vet-git --time ...           also show how long each request took
 #   vet-git -s, --subject ...    show each commit's subject line after its hash
 #   vet-git -v, --verbose ...    also show every choice with its probability, model, cost, tokens
-#   vet-git --dry-run ...        print the request, send nothing
+#   vet-git --dry-run ...        print the request, send nothing (the secret scan still runs)
+#   vet-git --allow-secrets ...  send even if the secret scan hits (see below)
+#
+# Secret scan: before anything is sent, the added lines of every diff are scanned for obvious
+# secrets (private key blocks, sk-/AWS/GitHub/Slack/Google key shapes, JWTs, password/token/
+# api_key = value lines; obvious placeholders are ignored). On a hit it prints commit:path:line
+# and the kind (never the value), sends nothing and exits 4. Best effort, not a guarantee.
 #
 # Exit codes: 0 ok, 1 suspicious, 2 block, 3 unsure, 4 error.
 # With several inputs the worst result wins (block > unsure > suspicious > ok).
@@ -190,6 +196,7 @@ collect() {
     if [ "${#d}" -gt 400000 ] || printf '%s\n' "$d" | awk 'length($0) > 3000 { f = 1; exit } END { exit !f }'; then
       skipped=$((skipped + 1)); continue
     fi
+    vet_scan "$LABEL:$path" "$d" 1   # added lines only
     LNAMES+=("$LABEL:$path"); LCODES+=("$d")
   done < <(git_diff --numstat)
   [ "$skipped" -eq 0 ] || echo "vet: skipped $skipped binary/lock/generated file(s) in $LABEL" >&2
@@ -233,4 +240,5 @@ fi
 [ ${#NAMES[@]} -gt 0 ] || die "nothing to check in ${REVARGS[*]}"
 
 vet_check_inputs
+vet_secrets_gate
 vet_finish

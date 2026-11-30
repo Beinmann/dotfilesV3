@@ -19,6 +19,8 @@ VET_GIT=0
 SPLIT_HINT=0
 NCOMMITS=0
 MAXLEN=32000  # Jev gets unreliable above ~32 KB of input
+ALLOW_SECRETS=0
+VET_HITS=0
 NAMES=()
 CODES=()
 
@@ -38,6 +40,7 @@ vet_common_opt() {
     --dry-run) DRY=1; VET_SHIFT=1 ;;
     --time) SHOWTIME=1; VET_SHIFT=1 ;;
     -v|--verbose) VERBOSE=1; VET_SHIFT=1 ;;
+    --allow-secrets) ALLOW_SECRETS=1; VET_SHIFT=1 ;;
   esac
   return 0
 }
@@ -56,6 +59,102 @@ vet_check_inputs() {
       echo "vet: ${NAMES[$i]} is over ~32 KB; Jev's long-input mode is slower and less accurate" >&2
     fi
   done
+}
+
+# ---- secret scan ------------------------------------------------------------
+# Best-effort regex scan of outgoing text. Prints "line<TAB>kind" per hit, never
+# the matched text. With diff=1 the input is a unified diff: only added lines
+# count and line numbers are those of the new file.
+read -r -d '' VET_SCAN_AWK <<'AWKEOF'
+function isph(s,   l) {
+  l = tolower(s)
+  return (l ~ /xxxx|\*\*\*|\.\.\.|your|example|placeholder|changeme|change_me|dummy|sample|fake|redacted|undefined|<|>|\$|\{\{|\}\}/)
+}
+# first match of re that starts at a word boundary, is >= minlen long, not a placeholder
+function find(s, re, minlen,   rest, carry, pre, t) {
+  rest = s; carry = ""
+  while (match(rest, re)) {
+    t = substr(rest, RSTART, RLENGTH)
+    pre = (RSTART > 1) ? substr(rest, RSTART - 1, 1) : carry
+    if (RLENGTH >= minlen && pre !~ /[A-Za-z0-9]/ && !isph(t)) return 1
+    carry = substr(rest, RSTART, 1); rest = substr(rest, RSTART + 1)
+  }
+  return 0
+}
+function assign(text,   l, re, rest, off, nm, v, c, quoted, i) {
+  l = tolower(text)
+  re = "(password|passwd|secret|token|api[_-]?key|apikey|access[_-]?key|private[_-]?key|auth[_-]?key)([_-][a-z0-9_-]*)?[\"" q "]?[ \t]*(:=|=|:)[ \t]*"
+  off = 0
+  while (match(substr(l, off + 1), re)) {
+    nm = substr(l, off + RSTART, RLENGTH)
+    v = substr(text, off + RSTART + RLENGTH)
+    off = off + RSTART   # continue after the start of this match if it is rejected
+    sub(/[ \t]*(:=|=|:)[ \t]*$/, "", nm)
+    if (nm ~ /count|len|size|file|path|type|name|url|expir|ttl|limit|header|field|input|label|hint|prompt|env/) continue
+    c = substr(v, 1, 1); quoted = (c == "\"" || c == q)
+    if (quoted) {
+      v = substr(v, 2); i = index(v, c); if (i > 0) v = substr(v, 1, i - 1)
+      if (v ~ / /) continue
+      if (v ~ /^[A-Za-z_][A-Za-z0-9_.]*$/ && v ~ /[._]/ && v !~ /[0-9]/) continue
+    } else {
+      if (match(v, /^[^ \t;,)#]+/)) v = substr(v, 1, RLENGTH); else continue
+      if (v ~ /[(\[\]{}]|^\$|^%|->|::/) continue
+      if (v !~ /[0-9]/ && v !~ /[^A-Za-z_.-]/) continue
+    }
+    if (length(v) < 8 || isph(v)) continue
+    return 1
+  }
+  return 0
+}
+function check(t,   k) {
+  k = ""
+  if (t ~ /-----BEGIN [A-Z ]*PRIVATE KEY/) k = k "private key block;"
+  if (find(t, "sk-[A-Za-z0-9_-]+", 20)) k = k "API key (sk-...);"
+  if (find(t, "A[KS]IA[0-9A-Z]+", 20)) k = k "AWS access key id;"
+  if (find(t, "gh[pousr]_[A-Za-z0-9]+", 36) || find(t, "github_pat_[A-Za-z0-9_]+", 40)) k = k "GitHub token;"
+  if (find(t, "xox[abprs]-[A-Za-z0-9-]+", 15)) k = k "Slack token;"
+  if (find(t, "AIza[A-Za-z0-9_-]+", 35)) k = k "Google API key;"
+  if (find(t, "eyJ[A-Za-z0-9_-]+\\.eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*", 20)) k = k "JWT;"
+  if (assign(t)) k = k "secret-like assignment (password/token/key);"
+  return k
+}
+BEGIN { ln = 0; inh = 0; n = 0 }
+{
+  if (diff) {
+    if ($0 ~ /^@@ /) { if (match($0, /\+[0-9]+/)) ln = substr($0, RSTART + 1, RLENGTH - 1) - 1; inh = 1; next }
+    if (!inh) next
+    c = substr($0, 1, 1)
+    if (c == "-" || c == "\\") next
+    ln++
+    if (c != "+") next
+    text = substr($0, 2)
+  } else { ln = NR; text = $0 }
+  k = check(text)
+  while (k != "" && n < 50) {
+    i = index(k, ";"); printf "%d\t%s\n", ln, substr(k, 1, i - 1); k = substr(k, i + 1); n++
+  }
+}
+AWKEOF
+
+# vet_scan LABEL TEXT [DIFF]: report possible secrets (line + kind, never the value)
+vet_scan() {
+  local out ln kind
+  out="$(printf '%s\n' "$2" | awk -v diff="${3:-0}" -v q="'" "$VET_SCAN_AWK")"
+  [ -n "$out" ] || return 0
+  while IFS=$'\t' read -r ln kind; do
+    echo "vet: possible secret: $1:$ln  $kind" >&2
+  done <<<"$out"
+  VET_HITS=$((VET_HITS + 1))
+}
+
+# stop before sending anything if the scan found something (unless --allow-secrets)
+vet_secrets_gate() {
+  [ "$VET_HITS" -gt 0 ] || return 0
+  if [ "$ALLOW_SECRETS" -eq 1 ]; then
+    echo "vet: warning: possible secrets in $VET_HITS input(s), continuing because of --allow-secrets" >&2
+    return 0
+  fi
+  die "possible secrets in $VET_HITS input(s); nothing was sent. Remove them, or use --allow-secrets to send anyway (best-effort scan, values are never printed)"
 }
 
 # ---- request ----------------------------------------------------------------
