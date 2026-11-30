@@ -262,6 +262,17 @@ class VetTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("choices:", r.stdout)
 
+    def test_git_subject_flag_shows_commit_subject(self):
+        repo = self.make_repo(commits=2)
+        r = self.run_vet("--git", "HEAD~1..HEAD", cwd=repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        subj = subprocess.run(["git", "-C", repo, "log", "-1", "--format=%s"], capture_output=True, text=True).stdout.strip()
+        self.assertNotIn(subj, r.stdout)
+        for flag in ("-s", "--subject"):
+            r = self.run_vet("--git", flag, "HEAD~1..HEAD", cwd=repo)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(subj, r.stdout)
+
     def test_per_file_without_git_is_an_error(self):
         self.assertEqual(self.run_vet("--per-file", self.sample).returncode, 4)
 

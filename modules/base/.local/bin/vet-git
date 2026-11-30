@@ -30,6 +30,7 @@
 #   vet-git -c "context" ...     add context (or -C notes.txt)
 #   vet-git --model MODEL ...    other decision model (or $VET_MODEL)
 #   vet-git --time ...           also show how long each request took
+#   vet-git -s, --subject ...    show each commit's subject line after its hash
 #   vet-git -v, --verbose ...    also show every choice with its probability, model, cost, tokens
 #   vet-git --dry-run ...        print the request, send nothing
 #
@@ -51,6 +52,7 @@ UNTIL=""
 ALLBR=0
 YES=0
 CAP=10
+SUBJECTS=0
 
 # WHEN for git log: shorthand like 90m/2h/3d/1w becomes "N minutes ago" etc.
 vet_when() { # $1 = option name, $2 = value; prints the value for git
@@ -81,6 +83,7 @@ while [ $# -gt 0 ]; do
     --until) [ $# -ge 2 ] || die "--until needs a value"; UNTIL="$(vet_when --until "$2")" || exit 4; shift 2 ;;
     --all) ALLBR=1; shift ;;
     --yes|-y) YES=1; shift ;;
+    -s|--subject) SUBJECTS=1; shift ;;
     -h|--help) vet_usage "${BASH_SOURCE[0]}"; exit 0 ;;
     --) shift; [ $# -eq 0 ] || die "--git cannot be combined with files"; break ;;
     -*) die "unknown option: $1" ;;

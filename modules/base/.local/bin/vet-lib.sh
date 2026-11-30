@@ -13,6 +13,7 @@ NOSTORE="$SECRETS_DIR/no-store"
 DRY=0
 SHOWTIME=0
 VERBOSE=0
+SUBJECTS=0
 CONTEXT=""
 VET_GIT=0
 SPLIT_HINT=0
@@ -160,9 +161,15 @@ vet_finish() {
 
     prefix=""
     if [ "$MULTI" -eq 1 ]; then
-      nm="${NAMES[$i]}"; tok="${nm%%[ :]*}"
+      nm="${NAMES[$i]}"; tok="${nm%%[ :]*}"; rest="${nm#"$tok"}"; hd="$tok"
       # like git log: a commit hash is yellow (only on a terminal)
-      if [ -n "$YELLOW" ] && [[ "$tok" =~ ^[0-9a-f]{7,40}$ ]]; then nm="${YELLOW}${tok}${RESET}${nm#"$tok"}"; fi
+      if [ -n "$YELLOW" ] && [[ "$tok" =~ ^[0-9a-f]{7,40}$ ]]; then hd="${YELLOW}${tok}${RESET}"; fi
+      sj=""
+      if [ "$SUBJECTS" -eq 1 ] && subj="$(git log -1 --format=%s "$tok^{commit}" -- 2>/dev/null)" && [ -n "$subj" ]; then
+        [ "${#subj}" -le 60 ] || subj="${subj:0:59}…"
+        sj=" $subj"
+      fi
+      nm="${hd}${sj}${rest}"
       prefix="$nm: "
     fi
     if [ "$label" = "ok" ]; then
