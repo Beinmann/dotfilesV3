@@ -144,6 +144,13 @@ else
       *..*)
         list="$(git rev-list --reverse --no-merges "$r" 2>/dev/null)" || die "unknown revision: $r"
         [ -n "$list" ] || die "no commits in range: $r"
+        total="$(git rev-list --count "$r" 2>/dev/null || echo 0)"
+        nlist="$(printf '%s\n' "$list" | grep -c .)"
+        if [ "$total" -gt "$nlist" ]; then
+          echo "vet-git: range $r has $total commit(s) ($((total - nlist)) merge(s) skipped), checking $nlist" >&2
+        else
+          echo "vet-git: range $r has $total commit(s)" >&2
+        fi
         while IFS= read -r c; do
           UNITS+=("$c"); ULABELS+=("$(git rev-parse --short "$c")"); UNET+=(0)
         done <<<"$list" ;;
