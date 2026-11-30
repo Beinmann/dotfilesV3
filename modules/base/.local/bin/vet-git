@@ -30,6 +30,7 @@
 #   vet-git -c "context" ...     add context (or -C notes.txt)
 #   vet-git --model MODEL ...    other decision model (or $VET_MODEL)
 #   vet-git --time ...           also show how long each request took
+#   vet-git -v, --verbose ...    also show every choice with its probability, model, cost, tokens
 #   vet-git --dry-run ...        print the request, send nothing
 #
 # Exit codes: 0 ok, 1 suspicious, 2 block, 3 unsure, 4 error.

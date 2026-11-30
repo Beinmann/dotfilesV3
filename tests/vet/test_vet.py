@@ -245,6 +245,23 @@ class VetTest(unittest.TestCase):
         r = self.run_vet("--time", self.sample)
         self.assertIn("0.12s", r.stdout)
 
+    def test_verbose_shows_all_choices_model_and_cost(self):
+        r = self.run_vet(self.sample)
+        self.assertNotIn("choices:", r.stdout)
+        for flag in ("-v", "--verbose"):
+            r = self.run_vet(flag, self.sample)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("choices: ok 1", r.stdout)
+            self.assertIn("suspicious 0", r.stdout)
+            self.assertIn("cost $2e-05", r.stdout.replace("0.00002", "2e-05"))
+            self.assertIn("model ", r.stdout)
+
+    def test_verbose_in_git_mode(self):
+        repo = self.make_repo()
+        r = self.run_vet("--git", "-v", cwd=repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("choices:", r.stdout)
+
     def test_per_file_without_git_is_an_error(self):
         self.assertEqual(self.run_vet("--per-file", self.sample).returncode, 4)
 

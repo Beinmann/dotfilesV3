@@ -12,6 +12,7 @@ NOSTORE="$SECRETS_DIR/no-store"
 
 DRY=0
 SHOWTIME=0
+VERBOSE=0
 CONTEXT=""
 VET_GIT=0
 SPLIT_HINT=0
@@ -35,6 +36,7 @@ vet_common_opt() {
     -C) [ $# -ge 2 ] || die "-C needs a file"; [ -r "$2" ] || die "cannot read: $2"; CONTEXT="$(cat "$2")"; VET_SHIFT=2 ;;
     --dry-run) DRY=1; VET_SHIFT=1 ;;
     --time) SHOWTIME=1; VET_SHIFT=1 ;;
+    -v|--verbose) VERBOSE=1; VET_SHIFT=1 ;;
   esac
   return 0
 }
@@ -171,6 +173,15 @@ vet_finish() {
         | "confidence \($v.confidence)  (" + ([$v.probabilities | to_entries | sort_by(-.value)[] | select(.value > 0) | "\(.key) \(.value)"] | join(", ")) + ")"' <<<"$resp")"
       cost="$(jq -r '.usage.cost // "?"' <<<"$resp")"
       echo "${prefix}${label^^}  ${detail}${tm}  \$${cost}"
+    fi
+    if [ "$VERBOSE" -eq 1 ]; then
+      # every choice with its probability (highest first), plus model, cost and tokens
+      jq -r --arg model "$MODEL" '.answers.verdict as $v
+        | "    choices: " + ([$v.probabilities // {} | to_entries | sort_by(-.value)[] | "\(.key) \(.value)"] | join(", "))
+        + "\n    model " + $model
+        + "  cost $" + ((.usage.cost // "?") | tostring)
+        + "  tokens " + ((.usage.total_tokens // .usage.prompt_tokens // "?") | tostring)' <<<"$resp" 2>/dev/null \
+        || echo "    (no extra details in the response)"
     fi
     [ "$(sev "$label")" -gt "$(sev "$WORST")" ] && WORST="$label"
   done

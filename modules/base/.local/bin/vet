@@ -9,6 +9,7 @@
 #   vet -c "what it should do" FILE      add context (or -C notes.txt)
 #   vet --model MODEL ...          other decision model (or $VET_MODEL)
 #   vet --time ...                 also show how long each request took
+#   vet -v, --verbose ...          also show every choice with its probability, model, cost, tokens
 #   vet --dry-run ...              print the request, send nothing
 #   vet --git ARGS...              same as `vet-git ARGS...` (check what commits changed;
 #                                  see `vet-git --help`)
