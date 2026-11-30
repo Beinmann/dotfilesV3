@@ -35,6 +35,12 @@
 #   vet-git --dry-run ...        print the request, send nothing (the secret scan still runs)
 #   vet-git --allow-secrets ...  send even if the secret scan hits (see below)
 #
+# Path denylist: files such as .env, .env.*, *.pem, *.key, id_rsa*, id_ed25519*, *.kdbx, *.p12,
+# *.pfx, *credentials* and anything under a secrets/ directory are skipped like lock files. An
+# optional .vetignore in the repo root adds patterns, gitignore-like: one glob per line,
+# # comments, no "!" negation; a pattern without "/" matches a name at any depth ("*.sql"), with
+# "/" it is relative to the repo root ("config/prod.yml"), a trailing "/" means directories only.
+#
 # Secret scan: before anything is sent, the added lines of every diff are scanned for obvious
 # secrets (private key blocks, sk-/AWS/GitHub/Slack/Google key shapes, JWTs, password/token/
 # api_key = value lines; obvious placeholders are ignored). On a hit it prints commit:path:line
@@ -116,6 +122,7 @@ git_diff() { # extra args go after the revision; run from the repo root so numst
 
 command -v git >/dev/null || die "git is required"
 git rev-parse --git-dir >/dev/null 2>&1 || die "not inside a git repository"
+VET_ROOT="$(git rev-parse --show-toplevel 2>/dev/null || true)"
 [ ${#REVARGS[@]} -gt 0 ] || REVARGS=(HEAD)
 # units to vet: one per commit (a range expands to its commits, oldest first)
 UNITS=(); ULABELS=(); UNET=()
@@ -184,6 +191,7 @@ collect() {
   while IFS=$'\t' read -r added _deleted path; do
     [ -n "$path" ] || continue
     if [ "$added" = "-" ]; then skipped=$((skipped + 1)); continue; fi  # binary
+    if vet_path_denied "$path" "$VET_ROOT"; then skipped=$((skipped + 1)); continue; fi  # .env, keys, .vetignore ...
     case "${path##*/}" in
       package-lock.json|yarn.lock|pnpm-lock.yaml|Cargo.lock|poetry.lock|Pipfile.lock|composer.lock|go.sum|*.lock)
         skipped=$((skipped + 1)); continue ;;

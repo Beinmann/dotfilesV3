@@ -20,6 +20,13 @@
 # obvious placeholders are ignored). On a hit it prints file:line and the kind (never the
 # value), sends nothing and exits 4. Best effort, not a guarantee. --allow-secrets overrides.
 #
+# Path denylist: files such as .env, .env.*, *.pem, *.key, id_rsa*, id_ed25519*, *.kdbx, *.p12,
+# *.pfx, *credentials* and anything under a secrets/ directory are refused (exit 4; vet-git skips
+# them like lock files). An optional .vetignore in the repo root adds patterns, gitignore-like:
+# one glob per line, # comments, no "!" negation; a pattern without "/" matches a name at any
+# depth ("*.sql"), with "/" it is relative to the repo root ("config/prod.yml"), a trailing "/"
+# means directories only ("private/"). --allow-secrets also overrides this for plain `vet FILE`.
+#
 # Never reads the clipboard. Use it explicitly:  xclip -o -selection clipboard | vet
 #
 # Exit codes: 0 ok, 1 suspicious, 2 block, 3 unsure, 4 error.
@@ -62,6 +69,13 @@ vet_need_tools
 if [ ${#FILES[@]} -gt 0 ]; then
   for f in "${FILES[@]}"; do
     [ -r "$f" ] || die "cannot read: $f"
+    if [ "$ALLOW_SECRETS" -eq 0 ]; then
+      fabs="$(readlink -f "$f")"; froot="$(git -C "$(dirname "$fabs")" rev-parse --show-toplevel 2>/dev/null || true)"
+      frel="$fabs"; [ -z "$froot" ] || frel="${fabs#"$froot"/}"
+      if vet_path_denied "$frel" "$froot"; then
+        die "refusing to send $f ($VET_WHY); use --allow-secrets to send it anyway"
+      fi
+    fi
     NAMES+=("$f"); CODES+=("$(cat "$f")")
     vet_scan "$f" "${CODES[${#CODES[@]}-1]}" 0
   done

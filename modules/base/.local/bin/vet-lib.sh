@@ -157,6 +157,37 @@ vet_secrets_gate() {
   die "possible secrets in $VET_HITS input(s); nothing was sent. Remove them, or use --allow-secrets to send anyway (best-effort scan, values are never printed)"
 }
 
+# ---- path denylist ----------------------------------------------------------
+# vet_path_denied PATH [ROOT]: succeeds (and sets VET_WHY) if PATH should not be
+# sent. Built-in name patterns, plus optional ROOT/.vetignore (gitignore-like:
+# one glob per line, # comments, no negation; a pattern without "/" matches a
+# name at any depth, with "/" it is relative to ROOT, a trailing "/" means
+# directories only).
+vet_path_denied() {
+  local p="$1" root="${2:-}" base lp pat dironly line
+  base="${p##*/}"; lp="${base,,}"
+  case "$lp" in
+    .env|.env.*|*.pem|*.key|id_rsa*|id_ed25519*|*.kdbx|*.p12|*.pfx|*credentials*)
+      VET_WHY="sensitive file name"; return 0 ;;
+  esac
+  case "/${p,,}" in */secrets/*) VET_WHY="inside a secrets/ directory"; return 0 ;; esac
+  [ -n "$root" ] && [ -r "$root/.vetignore" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    pat="${line%$'\r'}"; pat="${pat#"${pat%%[![:space:]]*}"}"; pat="${pat%"${pat##*[![:space:]]}"}"
+    case "$pat" in ""|"#"*|"!"*) continue ;; esac
+    dironly=0; case "$pat" in */) dironly=1; pat="${pat%/}" ;; esac
+    case "$pat" in
+      */*) pat="${pat#/}"
+        if [ "$dironly" -eq 1 ]; then case "$p" in $pat/*) VET_WHY=".vetignore: $line"; return 0 ;; esac
+        else case "$p" in $pat|$pat/*) VET_WHY=".vetignore: $line"; return 0 ;; esac; fi ;;
+      *)
+        if [ "$dironly" -eq 1 ]; then case "$p" in $pat/*|*/$pat/*) VET_WHY=".vetignore: $line"; return 0 ;; esac
+        else case "$p" in $pat|*/$pat|$pat/*|*/$pat/*) VET_WHY=".vetignore: $line"; return 0 ;; esac; fi ;;
+    esac
+  done <"$root/.vetignore"
+  return 1
+}
+
 # ---- request ----------------------------------------------------------------
 build_body() { # $1 = code
   # code and context go in via files, not --arg: one argv string is capped at ~128 KB

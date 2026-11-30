@@ -660,6 +660,57 @@ class VetTest(unittest.TestCase):
         r = self.run_vet("--git", "--dry-run", cwd=repo, key=None)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    # --- path denylist ------------------------------------------------------
+    DENIED = [".env", ".env.local", "server.pem", "my.key", "id_rsa", "id_rsa.pub",
+              "id_ed25519", "vault.kdbx", "cert.p12", "cert.pfx", "aws-credentials.txt",
+              "secrets/app.txt", "deep/Secrets/x.txt"]
+
+    def test_plain_vet_refuses_denied_paths(self):
+        for name in self.DENIED:
+            with self.subTest(name=name):
+                f = os.path.join(self.dir, "w", name)
+                os.makedirs(os.path.dirname(f), exist_ok=True)
+                with open(f, "w") as fh:
+                    fh.write("echo hello\n")
+                if os.path.exists(self.log):
+                    os.remove(self.log)
+                r = self.run_vet(f)
+                self.assertEqual(r.returncode, 4, r.stderr)
+                self.assertIn("--allow-secrets", r.stderr)
+                self.assertFalse(os.path.exists(self.log))
+                self.assertEqual(self.run_vet("--allow-secrets", f).returncode, 0)
+
+    def test_git_skips_denied_paths_and_vetignore(self):
+        repo = self.make_repo(commits=1)
+        for name in (".env", "keys/server.pem", "secrets/a.txt", "notes.sql", "private/x.sh",
+                     "config/prod.yml", "config/dev.yml"):
+            f = os.path.join(repo, name)
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            with open(f, "w") as fh:
+                fh.write("echo " + name.replace("/", "_").replace(".", "_") + "\n")
+        with open(os.path.join(repo, ".vetignore"), "w") as f:
+            f.write("# comment\n\n*.sql\nprivate/\n/config/prod.yml\n")
+        self.git(repo, "add", "-A"); self.git(repo, "commit", "-q", "-m", "more")
+        r = self.run_vet("--git", "--per-file", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(h.split()[1] for h in self.headers(r)),
+                         ["HEAD:.vetignore", "HEAD:config/dev.yml"])
+        self.assertIn("skipped 6 binary/lock/generated file(s)", r.stderr)
+
+    def test_vetignore_applies_to_plain_vet(self):
+        repo = os.path.join(self.dir, "r2")
+        os.makedirs(repo)
+        self.git(repo, "init", "-q", "-b", "main")
+        with open(os.path.join(repo, ".vetignore"), "w") as f:
+            f.write("*.sql\n")
+        f = os.path.join(repo, "q.sql")
+        with open(f, "w") as fh:
+            fh.write("select 1;\n")
+        r = self.run_vet(f)
+        self.assertEqual(r.returncode, 4)
+        self.assertIn(".vetignore", r.stderr)
+        self.assertEqual(self.run_vet(self.sample).returncode, 0)
+
     # --- key lookup ---------------------------------------------------------
     def write_keyfile(self, key):
         os.makedirs(self.secrets, exist_ok=True)
