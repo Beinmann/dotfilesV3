@@ -10,9 +10,8 @@
 #   vet-git A..B                 a range: expands to its commits (merges left out), oldest
 #   vet-git R1 R2 R3             first; several revs work too. One request and one label per
 #                                commit, then a final "overall" line with the worst label.
-#                                A commit whose diff is over ~32 KB (Jev gets unreliable
-#                                beyond that) is switched to per-file automatically, with a
-#                                note on stderr; with --combined you only get the warning.
+#                                A commit over ~32 KB only gets a warning (Jev gets
+#                                unreliable beyond that); use --per-file to split it.
 #   vet-git ... --combined       instead vet all changes of the given commits in ONE request
 #                                (a single range A..B is then its net diff)
 #   vet-git [REV] --per-file     one request per changed file (to see which file triggered a
@@ -208,9 +207,6 @@ for u in "${!UNITS[@]}"; do
   all=""
   for i in "${!LCODES[@]}"; do all+="${LCODES[$i]}"$'\n'; done
   perfile=$PERFILE
-  if [ "$perfile" -eq 0 ] && [ ${#LNAMES[@]} -gt 1 ] && [ "${#all}" -gt "$MAXLEN" ]; then
-    perfile=1; echo "vet: $LABEL diff is over ~32 KB; checking per file instead" >&2
-  fi
   if [ "$perfile" -eq 0 ] && [ ${#LNAMES[@]} -gt 1 ]; then
     NAMES+=("$LABEL (${#LNAMES[@]} files)"); CODES+=("$all"); SPLIT_HINT=1
     [ ${#UNITS[@]} -gt 1 ] || echo "vet: checking ${#LNAMES[@]} files in one request (--per-file for one request each)" >&2
