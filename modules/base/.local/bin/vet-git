@@ -17,6 +17,17 @@
 #                                (a single range A..B is then its net diff)
 #   vet-git [REV] --per-file     one request per changed file (to see which file triggered a
 #                                verdict)
+#   vet-git --since WHEN        select commits by commit date instead of (or within) revs:
+#   vet-git --until WHEN        WHEN is anything git accepts (2026-11-01, yesterday,
+#                                "2 weeks ago") or a shorthand for "that long ago": 90m, 2h,
+#                                3d, 1w. With no rev the window applies to HEAD's history; with
+#                                revs or ranges it filters them. Commits are vetted one per
+#                                request, oldest first, merges left out. The matched commit
+#                                count is printed first.
+#   vet-git --all ...            with no rev: use all branches instead of HEAD as the base
+#   vet-git ... --yes            more than 10 selected commits ask for confirmation (on the
+#                                terminal) before anything is sent; --yes skips the question.
+#                                Without a terminal and without --yes it refuses (exit 4).
 #   vet-git -c "context" ...     add context (or -C notes.txt)
 #   vet-git --model MODEL ...    other decision model (or $VET_MODEL)
 #   vet-git --time ...           also show how long each request took
@@ -35,6 +46,29 @@ PERFILE=0
 COMBINED=0
 REV=HEAD
 REVARGS=()
+SINCE=""
+UNTIL=""
+ALLBR=0
+YES=0
+CAP=10
+
+# WHEN for git log: shorthand like 90m/2h/3d/1w becomes "N minutes ago" etc.
+vet_when() { # $1 = option name, $2 = value; prints the value for git
+  local n u
+  if [[ "$2" =~ ^([0-9]+)([A-Za-z]+)$ ]]; then
+    n="${BASH_REMATCH[1]}"; u="${BASH_REMATCH[2]}"
+    case "$u" in
+      m) echo "$n minutes ago" ;;
+      h) echo "$n hours ago" ;;
+      d) echo "$n days ago" ;;
+      w) echo "$n weeks ago" ;;
+      ?) die "bad time shorthand for $1: $2 (use m, h, d or w, e.g. 90m, 2h, 3d, 1w)" ;;
+      *) echo "$2" ;;  # something longer like 2weeks: leave it to git
+    esac
+  else
+    echo "$2"
+  fi
+}
 
 while [ $# -gt 0 ]; do
   vet_common_opt "$@"
@@ -43,6 +77,10 @@ while [ $# -gt 0 ]; do
     --git) shift ;;  # accepted so `vet --git` style args still work
     --combined) COMBINED=1; shift ;;
     --per-file) PERFILE=1; shift ;;
+    --since) [ $# -ge 2 ] || die "--since needs a value"; SINCE="$(vet_when --since "$2")" || exit 4; shift 2 ;;
+    --until) [ $# -ge 2 ] || die "--until needs a value"; UNTIL="$(vet_when --until "$2")" || exit 4; shift 2 ;;
+    --all) ALLBR=1; shift ;;
+    --yes|-y) YES=1; shift ;;
     -h|--help) vet_usage "${BASH_SOURCE[0]}"; exit 0 ;;
     --) shift; [ $# -eq 0 ] || die "--git cannot be combined with files"; break ;;
     -*) die "unknown option: $1" ;;
@@ -51,6 +89,8 @@ while [ $# -gt 0 ]; do
 done
 
 [ "$COMBINED" -eq 0 ] || [ "$PERFILE" -eq 0 ] || die "--combined and --per-file cannot be combined"
+SELECT=0; { [ -n "$SINCE" ] || [ -n "$UNTIL" ] || [ "$ALLBR" -eq 1 ]; } && SELECT=1
+[ "$ALLBR" -eq 0 ] || [ ${#REVARGS[@]} -eq 0 ] || die "--all cannot be combined with revisions"
 vet_need_tools
 
 # ---- inputs -----------------------------------------------------------------
@@ -70,7 +110,31 @@ git rev-parse --git-dir >/dev/null 2>&1 || die "not inside a git repository"
 [ ${#REVARGS[@]} -gt 0 ] || REVARGS=(HEAD)
 # units to vet: one per commit (a range expands to its commits, oldest first)
 UNITS=(); ULABELS=(); UNET=()
-if [ "$COMBINED" -eq 1 ] && [ ${#REVARGS[@]} -eq 1 ] && [[ "${REVARGS[0]}" == *..* ]]; then
+if [ "$SELECT" -eq 1 ]; then
+  # date/branch selection: all matching commits, oldest first, merges left out
+  sel=(--reverse --no-merges)
+  [ -z "$SINCE" ] || sel+=(--since="$SINCE")
+  [ -z "$UNTIL" ] || sel+=(--until="$UNTIL")
+  if [ "$ALLBR" -eq 1 ]; then base=(--all); else base=("${REVARGS[@]}"); fi
+  for r in "${base[@]}"; do
+    [ "$r" = --all ] || git rev-parse "$r" >/dev/null 2>&1 || die "unknown revision: $r"
+  done
+  list="$(git rev-list "${sel[@]}" "${base[@]}" -- 2>/dev/null)" || die "could not list commits"
+  [ -n "$list" ] || die "no commits match the date selection"
+  while IFS= read -r c; do
+    UNITS+=("$c"); ULABELS+=("$(git rev-parse --short "$c")"); UNET+=(0)
+  done <<<"$list"
+  echo "vet-git: ${#UNITS[@]} commit(s) match the selection" >&2
+  if [ "${#UNITS[@]}" -gt "$CAP" ] && [ "$YES" -eq 0 ] && [ "$DRY" -eq 0 ]; then
+    ans=""
+    printf 'vet-git: %s commits would be sent, one request each. Continue? [y/N] ' "${#UNITS[@]}" >&2
+    { IFS= read -r ans </dev/tty; } 2>/dev/null
+    case "$ans" in y|Y|yes|YES) ;; "") echo >&2
+      die "more than $CAP commits selected (${#UNITS[@]}); no terminal to confirm or declined, use --yes to proceed" ;;
+      *) die "aborted" ;;
+    esac
+  fi
+elif [ "$COMBINED" -eq 1 ] && [ ${#REVARGS[@]} -eq 1 ] && [[ "${REVARGS[0]}" == *..* ]]; then
   # one range with --combined: the net diff of the range, as a single unit
   git rev-parse "${REVARGS[0]}" >/dev/null 2>&1 || die "unknown revision: ${REVARGS[0]}"
   UNITS=("${REVARGS[0]}"); ULABELS=("${REVARGS[0]}"); UNET=(1)

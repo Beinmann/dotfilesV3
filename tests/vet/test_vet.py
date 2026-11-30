@@ -7,10 +7,14 @@ prints a canned Decisions API response. Request bodies are checked via
 Run from the repo root:  python3 -m unittest discover tests/vet
 """
 
+import fcntl
 import json
 import os
+import pty
 import subprocess
+import termios
 import tempfile
+import time
 import unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -138,10 +142,12 @@ class VetTest(unittest.TestCase):
         self.assertIn("bad key", r.stderr)
 
     # --- git mode -----------------------------------------------------------
-    def git(self, repo, *args):
+    def git(self, repo, *args, date=None):
         env = {"PATH": "/usr/bin:/bin", "HOME": self.dir,
                "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
                "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+        if date:
+            env["GIT_COMMITTER_DATE"] = env["GIT_AUTHOR_DATE"] = date
         subprocess.run(["git", *args], cwd=repo, env=env, check=True, capture_output=True)
 
     def make_repo(self, commits=12):
@@ -406,6 +412,162 @@ class VetTest(unittest.TestCase):
         self.assertEqual(self.run_vet("--git", self.sample, cwd=repo).returncode, 4)
         self.assertEqual(self.run_vet("--git", cwd=self.dir).returncode, 4)  # not a repo
         self.assertEqual(self.run_vet("--git", "HEAD", "--", self.sample, cwd=repo).returncode, 4)
+
+    # --- date selection -----------------------------------------------------
+    def make_dated(self, ages):
+        """one commit per entry of `ages` (seconds ago), made oldest first;
+        commit n adds file f<n>.sh. Returns the repo."""
+        repo = os.path.join(self.dir, "repo")
+        os.makedirs(repo)
+        self.git(repo, "init", "-q", "-b", "main")
+        now = int(time.time())
+        for n, age in enumerate(sorted(ages, reverse=True)):
+            with open(os.path.join(repo, f"f{n}.sh"), "w") as f:
+                f.write(f"echo n{n}\n")
+            self.git(repo, "add", "-A")
+            self.git(repo, "commit", "-q", "-m", f"c{n}", date=f"{now - age} +0000")
+        return repo
+
+    MIN, HOUR, DAY = 60, 3600, 86400
+
+    def sel(self, repo, *args, **kw):
+        kw.setdefault("key", None)
+        return self.run_vet("--dry-run", *args, cwd=repo, script=GIT_SCRIPT, **kw)
+
+    def test_since_shorthand_units(self):
+        repo = self.make_dated([30 * self.MIN, 3 * self.HOUR, 2 * self.DAY, 10 * self.DAY])
+        for when, expect in (("90m", ["f3"]), ("5h", ["f2", "f3"]), ("3d", ["f1", "f2", "f3"]),
+                             ("2w", ["f0", "f1", "f2", "f3"]), ("1w", ["f1", "f2", "f3"])):
+            with self.subTest(when=when):
+                r = self.sel(repo, "--since", when)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(len(self.headers(r)), len(expect), r.stdout)
+                for f in expect:
+                    self.assertIn(f"{f}.sh", r.stdout)
+                self.assertIn(f"{len(expect)} commit(s) match", r.stderr)
+
+    def test_since_until_window_oldest_first(self):
+        repo = self.make_dated([30 * self.MIN, 3 * self.HOUR, 2 * self.DAY, 10 * self.DAY])
+        r = self.sel(repo, "--since", "3d", "--until", "1h")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.headers(r)), 2, r.stdout)  # f1 (2d) and f2 (3h)
+        self.assertLess(r.stdout.index("f1.sh"), r.stdout.index("f2.sh"))
+        self.assertNotIn("f3.sh", r.stdout)
+        self.assertNotIn("f0.sh", r.stdout)
+
+    def test_since_git_spellings(self):
+        repo = self.make_dated([30 * self.MIN, 2 * self.DAY, 10 * self.DAY])
+        for when in ("yesterday", "5 days ago", "2020-01-01"):
+            with self.subTest(when=when):
+                r = self.sel(repo, "--since", when)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("f2.sh", r.stdout)
+        self.assertEqual(len(self.headers(self.sel(repo, "--since", "yesterday"))), 1)
+        self.assertEqual(len(self.headers(self.sel(repo, "--since", "5 days ago"))), 2)
+        self.assertEqual(len(self.headers(self.sel(repo, "--since", "2020-01-01"))), 3)
+
+    def test_window_filters_given_revs_and_ranges(self):
+        repo = self.make_dated([30 * self.MIN, 3 * self.HOUR, 2 * self.DAY, 10 * self.DAY])
+        # commits f0..f3 are 10d, 2d, 3h, 30m old
+        r = self.sel(repo, "--since", "1d", "HEAD~1")  # history of HEAD~1 within a day: f2 only
+        self.assertEqual(len(self.headers(r)), 1, r.stdout)
+        self.assertIn("f2.sh", r.stdout)
+        r = self.sel(repo, "--since", "1d", "HEAD~3..HEAD")  # range f1..f3 within a day: f2, f3
+        self.assertEqual(len(self.headers(r)), 2, r.stdout)
+        self.assertNotIn("f1.sh", r.stdout)
+
+    def test_window_skips_merges_and_combined_works(self):
+        repo = self.make_dated([3 * self.HOUR, 2 * self.HOUR])
+        self.git(repo, "checkout", "-q", "-b", "feature")
+        with open(os.path.join(repo, "feat.sh"), "w") as f:
+            f.write("echo feat\n")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "feat", date=f"{int(time.time()) - 3600} +0000")
+        self.git(repo, "checkout", "-q", "main")
+        self.git(repo, "merge", "-q", "--no-ff", "-m", "merge", "feature", date=f"{int(time.time()) - 1800} +0000")
+        r = self.sel(repo, "--since", "1d")
+        self.assertIn("3 commit(s) match", r.stderr)  # merge not counted
+        r = self.sel(repo, "--since", "1d", "--combined")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.headers(r)), 1)
+        self.assertIn("3 commits", r.stdout)
+
+    def test_all_flag_uses_every_branch(self):
+        repo = self.make_dated([3 * self.HOUR, 2 * self.HOUR])
+        self.git(repo, "checkout", "-q", "-b", "side")
+        with open(os.path.join(repo, "side.sh"), "w") as f:
+            f.write("echo side\n")
+        self.git(repo, "add", "-A")
+        self.git(repo, "commit", "-q", "-m", "side", date=f"{int(time.time()) - 600} +0000")
+        self.git(repo, "checkout", "-q", "main")
+        r = self.sel(repo, "--since", "1d")
+        self.assertNotIn("side.sh", r.stdout)
+        r = self.sel(repo, "--since", "1d", "--all")
+        self.assertIn("side.sh", r.stdout)
+        self.assertIn("3 commit(s) match", r.stderr)
+        self.assertEqual(self.sel(repo, "--all", "HEAD").returncode, 4)
+
+    def test_empty_window_exits_4(self):
+        repo = self.make_dated([10 * self.DAY])
+        r = self.sel(repo, "--since", "1h")
+        self.assertEqual(r.returncode, 4)
+        self.assertIn("no commits match", r.stderr)
+        r = self.sel(repo, "--until", "20d")
+        self.assertEqual(r.returncode, 4)
+
+    def test_bad_shorthand_exits_4(self):
+        repo = self.make_dated([self.HOUR])
+        for opt in ("--since", "--until"):
+            for bad in ("5x", "2H", "3y"):
+                with self.subTest(opt=opt, bad=bad):
+                    r = self.sel(repo, opt, bad)
+                    self.assertEqual(r.returncode, 4)
+                    self.assertIn("bad time shorthand", r.stderr)
+        self.assertEqual(self.sel(repo, "--since").returncode, 4)
+
+    def test_cap_refuses_without_terminal_and_yes_skips(self):
+        repo = self.make_dated([n * self.MIN for n in range(1, 13)])
+        r = self.run_vet("--since", "1d", cwd=repo, script=GIT_SCRIPT)
+        self.assertEqual(r.returncode, 4)
+        self.assertIn("12 commit(s) match", r.stderr)
+        self.assertIn("--yes", r.stderr)
+        self.assertFalse(os.path.exists(self.log))  # nothing sent
+        r = self.run_vet("--since", "1d", "--yes", cwd=repo, script=GIT_SCRIPT)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("overall (12 commits)", r.stdout)
+        # exactly at the cap needs no confirmation
+        r = self.run_vet("--since", "10m", cwd=repo, script=GIT_SCRIPT)  # at most 10 commits
+        self.assertEqual(r.returncode, 0, r.stderr)
+        # not asked when only a dry run
+        self.assertEqual(self.sel(repo, "--since", "1d").returncode, 0)
+
+    def run_with_tty(self, answer, *args, cwd):
+        master, slave = pty.openpty()
+        env = {"PATH": f"{self.dir}:/usr/bin:/bin", "HOME": self.dir,
+               "GIT_CEILING_DIRECTORIES": os.path.dirname(self.dir),
+               "VET_SECRETS_DIR": self.secrets, "FAKE_CURL_LOG": self.log,
+               "FAKE_CURL_RESPONSE": response("ok"), "OPENROUTER_API_KEY": "sk-or-test"}
+        def ctty():
+            os.setsid()
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+        p = subprocess.Popen(["bash", GIT_SCRIPT, *args], cwd=cwd, env=env, stdin=slave,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             preexec_fn=ctty)
+        os.close(slave)
+        os.write(master, (answer + "\n").encode())
+        out, err = p.communicate(timeout=30)
+        os.close(master)
+        return p.returncode, out, err
+
+    def test_cap_prompt_on_terminal(self):
+        repo = self.make_dated([n * self.MIN for n in range(1, 13)])
+        code, out, err = self.run_with_tty("y", "--since", "1d", cwd=repo)
+        self.assertEqual(code, 0, err)
+        self.assertIn("12 commits would be sent", err)
+        self.assertIn("overall (12 commits)", out)
+        code, out, err = self.run_with_tty("n", "--since", "1d", cwd=repo)
+        self.assertEqual(code, 4)
+        self.assertNotIn("overall", out)
 
     # --- key lookup ---------------------------------------------------------
     def write_keyfile(self, key):
