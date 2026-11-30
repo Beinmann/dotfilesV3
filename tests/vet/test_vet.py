@@ -267,13 +267,55 @@ class VetTest(unittest.TestCase):
                 self.assertIn(f"{rev}:app.sh", r.stdout)
                 self.assertIn(f"+{expect}", r.stdout)
 
-    def test_git_range(self):
+    def test_git_range_is_one_request_per_commit_oldest_first(self):
         repo = self.make_repo()
         r = self.run_vet("--git", "HEAD~3..HEAD", "--dry-run", cwd=repo, key=None)
         self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.headers(r)), 3)
+        self.assertLess(r.stdout.index("+echo version 10"), r.stdout.index("+echo version 11"))
+        self.assertLess(r.stdout.index("+echo version 11"), r.stdout.index("+echo final"))
+
+    def test_git_several_revs(self):
+        repo = self.make_repo()
+        r = self.run_vet("--git", "HEAD~2", "HEAD", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.headers(r)), 2)
+        self.assertIn("HEAD~2:app.sh", r.stdout)
+        self.assertIn("HEAD:app.sh", r.stdout)
+
+    def test_git_multi_commit_labels_and_overall_line(self):
+        repo = self.make_repo()
+        r = self.run_vet("--git", "HEAD~2..HEAD", cwd=repo, label="ok")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.count("\n"), 3, r.stdout)
+        self.assertIn("overall (2 commits): ", r.stdout)
+        r = self.run_vet("--git", "HEAD~2..HEAD", cwd=repo, label="block")
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("overall (2 commits): BLOCK", r.stdout)
+
+    def test_git_single_rev_has_no_overall_line(self):
+        repo = self.make_repo()
+        r = self.run_vet("--git", cwd=repo)
+        self.assertNotIn("overall", r.stdout)
+
+    def test_git_combined_several_revs_is_one_request(self):
+        repo = self.make_repo()
+        r = self.run_vet("--git", "HEAD~2..HEAD", "--combined", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(len(self.headers(r)), 1)
-        self.assertIn("-echo version 9", r.stdout)
+        self.assertIn("-echo version 10", r.stdout)
         self.assertIn("+echo final", r.stdout)
+        r = self.run_vet("--git", "HEAD~2", "HEAD", "--combined", "--dry-run", cwd=repo, key=None)
+        self.assertEqual(len(self.headers(r)), 1)
+        self.assertIn("2 commits", r.stdout)
+        self.assertIn("+echo version 10", r.stdout)
+        self.assertIn("+echo final", r.stdout)
+
+    def test_combined_errors(self):
+        repo = self.make_repo()
+        self.assertEqual(self.run_vet("--combined", self.sample).returncode, 4)
+        self.assertEqual(self.run_vet("--git", "--combined", "--per-file", cwd=repo).returncode, 4)
+        self.assertEqual(self.run_vet("--git", "HEAD..HEAD", cwd=repo).returncode, 4)
 
     def test_git_merge_commit_diffs_against_first_parent(self):
         repo = self.make_repo(commits=2)
