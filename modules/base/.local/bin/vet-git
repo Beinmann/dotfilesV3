@@ -32,6 +32,7 @@
 #   vet-git --time ...           also show how long each request took
 #   vet-git -s, --subject ...    show each commit's subject line after its hash
 #   vet-git -v, --verbose ...    also show every choice with its probability, model, cost, tokens
+#   vet-git --approve-repo ...   remember this repo as approved for sending (see below)
 #   vet-git --dry-run ...        print the request, send nothing (the secret scan still runs)
 #   vet-git --allow-secrets ...  send even if the secret scan hits (see below)
 #
@@ -45,6 +46,12 @@
 # secrets (private key blocks, sk-/AWS/GitHub/Slack/Google key shapes, JWTs, password/token/
 # api_key = value lines; obvious placeholders are ignored). On a hit it prints commit:path:line
 # and the kind (never the value), sends nothing and exits 4. Best effort, not a guarantee.
+#
+# First use per repo: the first time a repo's code would be sent (not for --dry-run) you are asked
+# on the terminal "send this repo's code to the model provider? [y/N]"; a y is remembered as the
+# repo's top-level path in ${XDG_CONFIG_HOME:-~/.config}/vet/approved-repos (outside every repo).
+# Declined or no terminal: exit 4, nothing sent. --approve-repo records the current repo without
+# asking. --yes does NOT skip this (it only covers the commit-count cap). Plain `vet FILE` is exempt.
 #
 # Exit codes: 0 ok, 1 suspicious, 2 block, 3 unsure, 4 error.
 # With several inputs the worst result wins (block > unsure > suspicious > ok).
@@ -65,6 +72,7 @@ ALLBR=0
 YES=0
 CAP=10
 SUBJECTS=0
+APPROVE=0
 
 # WHEN for git log: shorthand like 90m/2h/3d/1w becomes "N minutes ago" etc.
 vet_when() { # $1 = option name, $2 = value; prints the value for git
@@ -95,6 +103,7 @@ while [ $# -gt 0 ]; do
     --until) [ $# -ge 2 ] || die "--until needs a value"; UNTIL="$(vet_when --until "$2")" || exit 4; shift 2 ;;
     --all) ALLBR=1; shift ;;
     --yes|-y) YES=1; shift ;;
+    --approve-repo) APPROVE=1; shift ;;
     -s|--subject) SUBJECTS=1; shift ;;
     -h|--help) vet_usage "${BASH_SOURCE[0]}"; exit 0 ;;
     --) shift; [ $# -eq 0 ] || die "--git cannot be combined with files"; break ;;
@@ -249,4 +258,9 @@ fi
 
 vet_check_inputs
 vet_secrets_gate
+if [ -n "$VET_ROOT" ]; then
+  VET_ROOT_CANON="$(readlink -f "$VET_ROOT")"
+  [ "$APPROVE" -eq 0 ] || vet_repo_approved "$VET_ROOT_CANON" || vet_approve_repo "$VET_ROOT_CANON"
+  [ "$DRY" -eq 1 ] || vet_repo_gate "$VET_ROOT_CANON"
+fi
 vet_finish

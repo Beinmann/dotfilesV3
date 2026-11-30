@@ -188,6 +188,30 @@ vet_path_denied() {
   return 1
 }
 
+# ---- first-use repo approval (vet-git) -----------------------------------------
+VET_APPROVED="${XDG_CONFIG_HOME:-$HOME/.config}/vet/approved-repos"
+
+vet_repo_approved() { [ -r "$VET_APPROVED" ] && grep -Fxq -- "$1" "$VET_APPROVED"; }
+
+vet_approve_repo() { # $1 = canonical toplevel; records it (file lives outside every repo)
+  local d; d="$(dirname "$VET_APPROVED")"
+  mkdir -p "$d" && chmod 700 "$d" && ( umask 077; printf '%s\n' "$1" >>"$VET_APPROVED" ) \
+    || die "cannot write $VET_APPROVED"
+}
+
+# ask once per repo before its code is sent; $1 = canonical toplevel
+vet_repo_gate() {
+  local top="$1" ans=""
+  vet_repo_approved "$top" && return 0
+  printf 'vet-git: send this repo'"'"'s code to the model provider (%s)? [y/N] ' "${URL#*://}" >&2
+  { IFS= read -r ans </dev/tty; } 2>/dev/null
+  case "$ans" in
+    y|Y|yes|YES) vet_approve_repo "$top"; echo "vet-git: approved, remembered in $VET_APPROVED" >&2 ;;
+    *) echo >&2
+       die "this repo is not approved for sending (declined or no terminal); nothing was sent. Approve it with --approve-repo, or add its top-level directory as a line to $VET_APPROVED (--yes does not apply here)" ;;
+  esac
+}
+
 # ---- request ----------------------------------------------------------------
 build_body() { # $1 = code
   # code and context go in via files, not --arg: one argv string is capped at ~128 KB

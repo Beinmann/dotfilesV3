@@ -11,6 +11,7 @@ import fcntl
 import json
 import os
 import pty
+import shutil
 import subprocess
 import termios
 import tempfile
@@ -49,6 +50,7 @@ class VetTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.dir = tmp.name
         self.secrets = os.path.join(self.dir, "secrets")
+        self.xdg = os.path.join(self.dir, "xdg")
         self.log = os.path.join(self.dir, "curl.log")
         fake = os.path.join(self.dir, "curl")
         with open(fake, "w") as f:
@@ -65,6 +67,7 @@ class VetTest(unittest.TestCase):
             "HOME": self.dir,
             "GIT_CEILING_DIRECTORIES": os.path.dirname(self.dir),
             "VET_SECRETS_DIR": self.secrets,
+            "XDG_CONFIG_HOME": self.xdg,
             "FAKE_CURL_LOG": self.log,
             "FAKE_CURL_RESPONSE": response(label),
         }
@@ -169,7 +172,13 @@ class VetTest(unittest.TestCase):
             f.write(b"\x00\x01\x02\x00")
         self.git(repo, "add", "-A")
         self.git(repo, "commit", "-q", "-m", "final")
+        self.approve(repo)
         return repo
+
+    def approve(self, repo):
+        os.makedirs(os.path.join(self.xdg, "vet"), exist_ok=True)
+        with open(os.path.join(self.xdg, "vet", "approved-repos"), "a") as f:
+            f.write(os.path.realpath(repo) + "\n")
 
     def headers(self, r):
         return [l for l in r.stdout.splitlines() if l.startswith("--- ")]
@@ -446,6 +455,7 @@ class VetTest(unittest.TestCase):
                 f.write(f"echo n{n}\n")
             self.git(repo, "add", "-A")
             self.git(repo, "commit", "-q", "-m", f"c{n}", date=f"{now - age} +0000")
+        self.approve(repo)
         return repo
 
     MIN, HOUR, DAY = 60, 3600, 86400
@@ -565,7 +575,8 @@ class VetTest(unittest.TestCase):
         master, slave = pty.openpty()
         env = {"PATH": f"{self.dir}:/usr/bin:/bin", "HOME": self.dir,
                "GIT_CEILING_DIRECTORIES": os.path.dirname(self.dir),
-               "VET_SECRETS_DIR": self.secrets, "FAKE_CURL_LOG": self.log,
+               "VET_SECRETS_DIR": self.secrets, "XDG_CONFIG_HOME": self.xdg,
+               "FAKE_CURL_LOG": self.log,
                "FAKE_CURL_RESPONSE": response("ok"), "OPENROUTER_API_KEY": "sk-or-test"}
         def ctty():
             os.setsid()
@@ -709,6 +720,55 @@ class VetTest(unittest.TestCase):
         r = self.run_vet(f)
         self.assertEqual(r.returncode, 4)
         self.assertIn(".vetignore", r.stderr)
+        self.assertEqual(self.run_vet(self.sample).returncode, 0)
+
+    # --- first-use repo approval --------------------------------------------
+    def unapprove(self):
+        shutil.rmtree(os.path.join(self.xdg, "vet"), ignore_errors=True)
+
+    def test_git_unapproved_repo_refused_without_terminal(self):
+        repo = self.make_repo(commits=1)
+        self.unapprove()
+        for extra in ([], ["--yes"]):
+            r = self.run_vet("--git", *extra, cwd=repo)
+            self.assertEqual(r.returncode, 4)
+            self.assertIn("--approve-repo", r.stderr)
+            self.assertIn("approved-repos", r.stderr)
+            self.assertFalse(os.path.exists(self.log))  # nothing sent
+        # a dry run needs no approval and records nothing
+        self.assertEqual(self.run_vet("--git", "--dry-run", cwd=repo, key=None).returncode, 0)
+        self.assertFalse(os.path.exists(os.path.join(self.xdg, "vet", "approved-repos")))
+
+    def test_git_approve_repo_flag_records_and_sticks(self):
+        repo = self.make_repo(commits=1)
+        self.unapprove()
+        r = self.run_vet("--git", "--approve-repo", cwd=repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        listing = os.path.join(self.xdg, "vet", "approved-repos")
+        with open(listing) as f:
+            self.assertEqual(f.read().splitlines(), [os.path.realpath(repo)])
+        self.assertEqual(os.stat(os.path.dirname(listing)).st_mode & 0o777, 0o700)
+        self.assertEqual(self.run_vet("--git", cwd=repo).returncode, 0)  # no flag needed now
+        # a subdirectory counts as the same repo
+        sub = os.path.join(repo, "sub")
+        os.makedirs(sub)
+        self.assertEqual(self.run_vet("--git", cwd=sub).returncode, 0)
+
+    def test_git_approval_prompt_on_terminal(self):
+        repo = self.make_repo(commits=1)
+        self.unapprove()
+        code, out, err = self.run_with_tty("n", cwd=repo)
+        self.assertEqual(code, 4)
+        self.assertIn("send this repo's code", err)
+        self.assertFalse(os.path.exists(self.log))
+        self.assertFalse(os.path.exists(os.path.join(self.xdg, "vet", "approved-repos")))
+        code, out, err = self.run_with_tty("y", cwd=repo)
+        self.assertEqual(code, 0, err)
+        self.assertIn("ok", out)
+        self.assertTrue(self.run_vet("--git", cwd=repo).returncode == 0)
+
+    def test_plain_vet_needs_no_repo_approval(self):
+        self.unapprove()
         self.assertEqual(self.run_vet(self.sample).returncode, 0)
 
     # --- key lookup ---------------------------------------------------------
