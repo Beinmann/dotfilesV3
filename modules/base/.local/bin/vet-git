@@ -173,6 +173,9 @@ else
         nlist="$(printf '%s\n' "$list" | grep -c .)"
         if [ "$total" -gt "$nlist" ]; then
           echo "vet-git: range $r has $total commit(s) ($((total - nlist)) merge(s) skipped), checking $nlist" >&2
+          # name each skipped merge so it is obvious which commits are not vetted
+          git rev-list --reverse --merges --format='%h %s' "$r" 2>/dev/null | grep -v '^commit ' \
+            | sed 's/^/vet-git:   skipped merge (no diff of its own): /' >&2
         else
           echo "vet-git: range $r has $total commit(s)" >&2
         fi
