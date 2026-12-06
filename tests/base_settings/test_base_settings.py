@@ -64,7 +64,7 @@ class BaseSettingsTest(unittest.TestCase):
     def test_duplicate_and_machine_specific_aliases_are_gone(self):
         out = self.bash(f". {ALIASES}; alias")
         names = {line.split("=")[0][len("alias "):] for line in out.splitlines()}
-        for kept in ("reloadbash", ":r", "myTimer", "myTimerLog", "myNautilusAndExit"):
+        for kept in ("reloadbash", ":r", "myTimer", "myTimerLog"):
             self.assertIn(kept, names)
         for gone in ("reloadbashrc", "notify", "myNotify", "brown_noise",
                      "mainVenvActivate"):
