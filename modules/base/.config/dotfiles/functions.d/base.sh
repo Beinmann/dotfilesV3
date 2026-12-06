@@ -14,6 +14,22 @@ up() {
 }
 
 
+# Open files, URLs or directories (default `.`) with xdg-open, fully detached:
+# no blocking, no job notices, output goes to ~/.cache/open.log, not the terminal
+open() {
+  if ! command -v xdg-open >/dev/null 2>&1; then
+    echo "open: xdg-open not found" >&2
+    return 1
+  fi
+  [ "$#" -eq 0 ] && set -- .
+  local log="${XDG_CACHE_HOME:-$HOME/.cache}/open.log" target
+  mkdir -p "$(dirname "$log")"
+  for target in "$@"; do
+    setsid -f xdg-open "$target" </dev/null >>"$log" 2>&1
+  done
+}
+
+
 # Fuzzy-pick a bashmark (from ~/.sdirs) and open nvim there
 proj() {
   if [ "$#" -ge 2 ]; then
