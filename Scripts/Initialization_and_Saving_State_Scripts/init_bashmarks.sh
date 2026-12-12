@@ -7,11 +7,18 @@ _add_bashmark() {
     fi
 }
 
+# Repo checkout this script lives in (works whatever the case of its dir name,
+# unlike a hardcoded ~/Main/dotfilesv3). Kept as a literal $HOME/... when under $HOME.
+_dotfiles_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+case "$_dotfiles_dir" in
+    "$HOME"/*) _dotfiles_dir="\$HOME${_dotfiles_dir#"$HOME"}" ;;
+esac
+
 _add_bashmark main        '$HOME/Main'
 _add_bashmark downloads   '$HOME/Downloads'
 _add_bashmark tools       '$HOME/Main/Tools'
-_add_bashmark dotfiles    '$HOME/Main/dotfilesv3'
-_add_bashmark nvim        '$HOME/Main/dotfilesv3/modules/nvim/.config/nvim'
+_add_bashmark dotfiles    "$_dotfiles_dir"
+_add_bashmark nvim        "$_dotfiles_dir/modules/nvim/.config/nvim"
 _add_bashmark scripts     '$HOME/Main/Scripts'
 _add_bashmark e           '$HOME/Main/Everything'
 _add_bashmark everything  '$HOME/Main/Everything'
@@ -23,3 +30,4 @@ _add_bashmark claude      '$HOME/.claude'
 _add_bashmark temp        '$HOME/Main/Everything/temp'
 
 unset -f _add_bashmark
+unset _dotfiles_dir
