@@ -419,7 +419,7 @@ class PickCommandTest(TreeTest):
         with mock.patch("shutil.which", return_value=None):
             rc, out, err = self.run_cli("pick", "main")
         self.assertEqual((rc, out), (1, ""))
-        self.assertIn("fzf not found", err)
+        self.assertIn("fzf not installed", err)
         self.assertIn("~/Main/Everything/250001/sub-everything", err)
 
     def test_cde_changes_dir(self):
@@ -562,7 +562,7 @@ class GotoCommandTest(TreeTest):
         with mock.patch("shutil.which", return_value=None):
             rc, out, err = self.run_cli("goto", "--label", "ge", "fire")
         self.assertEqual((rc, out), (1, ""))
-        self.assertIn("ge: multiple entries match 'fire', refusing:", err)
+        self.assertIn("ge: multiple entries match 'fire', refusing (fzf not installed", err)
         self.assertIn(self.p(self.main, "250003-nry"), err)
 
     def test_fzf_cancel_refuses(self):

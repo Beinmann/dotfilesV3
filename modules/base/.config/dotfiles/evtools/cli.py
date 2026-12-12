@@ -124,7 +124,8 @@ def cmd_pick(args: argparse.Namespace) -> int:
     rows = [f"{line}\t{d}" for d, line in zip(dirs, lines) if d in matches]
 
     if shutil.which("fzf") is None:
-        print(f"{prog}: fzf not found and several dirs match, refusing:", file=sys.stderr)
+        print(f"{prog}: fzf not installed, so no interactive picker (sudo apt install fzf); "
+              "several dirs match, refusing:", file=sys.stderr)
         print("\n".join(_tilde(d, home) for d in matches), file=sys.stderr)
         return 1
     prompt = f"multiple matches for '{args.text}' > " if args.text else "Everything dir > "
@@ -206,7 +207,9 @@ def cmd_goto(args: argparse.Namespace) -> int:
         return 0
 
     if shutil.which("fzf") is None:
-        print(f"{prog}: multiple entries match '{reason}', refusing:", file=sys.stderr)
+        print(f"{prog}: multiple entries match '{reason}', refusing "
+              "(fzf not installed, so no interactive picker: sudo apt install fzf):",
+              file=sys.stderr)
         print("\n".join(f"  {e}" for _, e in matches), file=sys.stderr)
         return 1
     width = max(len(goto.sidecar_name(e)) for _, e in matches)
