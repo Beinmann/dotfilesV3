@@ -221,6 +221,17 @@ mkcdir () {
     builtin cd -P -- "$1"
 }
 
+# Quick throwaway Claude session (haiku) in a fresh timestamped dir under
+# ~/Main/Everything/temp. The shell stays in that dir after claude exits.
+# Arguments go to claude, e.g. `qc "one-off question"`.
+qc() {
+    local dir
+    dir="$HOME/Main/Everything/temp/$(date +%Y-%m-%d-%H%M%S)"
+    mkdir -p -- "$dir" &&
+    builtin cd -- "$dir" &&
+    claude --model haiku "$@"
+}
+
 prefix() {
     mv -i "$1" "$2$1"
 }
