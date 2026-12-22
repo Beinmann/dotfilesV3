@@ -223,13 +223,15 @@ mkcdir () {
 
 # Quick throwaway Claude session (haiku) in a fresh timestamped dir under
 # ~/Main/Everything/temp. The shell stays in that dir after claude exits.
-# Arguments go to claude, e.g. `qc "one-off question"`.
+# Arguments go to claude, e.g. `qc "one-off question"`. When the session ends,
+# a hook (qc_summary.py) adds an empty "<dir>_<phrase>.md" sidecar next to it.
 qc() {
-    local dir
+    local dir settings
     dir="$HOME/Main/Everything/temp/$(date +%Y-%m-%d-%H%M%S)"
+    settings='{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"python3 \"$HOME/.config/dotfiles/qc_summary.py\""}]}]}}'
     mkdir -p -- "$dir" &&
     builtin cd -- "$dir" &&
-    claude --model haiku "$@"
+    QC_DIR="$dir" claude --model haiku --settings "$settings" "$@"
 }
 
 prefix() {
