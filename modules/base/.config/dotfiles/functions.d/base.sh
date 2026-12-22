@@ -223,15 +223,20 @@ mkcdir () {
 
 # Quick throwaway Claude session (haiku) in a fresh timestamped dir under
 # ~/Main/Everything/temp. The shell stays in that dir after claude exits.
-# Arguments go to claude, e.g. `qc "one-off question"`. When the session ends,
-# a hook (qc_summary.py) adds an empty "<dir>_<phrase>.md" sidecar next to it.
+# Arguments go to claude, e.g. `qc "one-off question"`. After claude exits,
+# qc_summary.py adds an empty "<dir>_<phrase>.md" sidecar next to the dir, in
+# the background (errors: ~/.cache/qc_summary.log). Closing the terminal
+# instead of exiting claude gives no sidecar.
 qc() {
-    local dir settings
+    local dir status
     dir="$HOME/Main/Everything/temp/$(date +%Y-%m-%d-%H%M%S)"
-    settings='{"hooks":{"SessionEnd":[{"hooks":[{"type":"command","command":"python3 \"$HOME/.config/dotfiles/qc_summary.py\""}]}]}}'
-    mkdir -p -- "$dir" &&
-    builtin cd -- "$dir" &&
-    QC_DIR="$dir" claude --model haiku --settings "$settings" "$@"
+    mkdir -p -- "$dir" "$HOME/.cache" &&
+    builtin cd -- "$dir" || return
+    claude --model haiku "$@"
+    status=$?
+    setsid -f python3 "$HOME/.config/dotfiles/qc_summary.py" "$dir" \
+        </dev/null >/dev/null 2>>"$HOME/.cache/qc_summary.log"
+    return "$status"
 }
 
 prefix() {

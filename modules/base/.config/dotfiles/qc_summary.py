@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""SessionEnd hook for `qc`: name the session in one phrase.
+"""Name a `qc` session in one phrase.
 
-Creates an empty "<session dir>_<phrase>.md" next to the dir in $QC_DIR.
-The hook only starts a detached worker and returns, because claude gives
-SessionEnd hooks very little time.
+Usage: qc_summary.py <session dir>
+
+Creates an empty "<session dir>_<phrase>.md" next to the dir. `qc` starts this
+from your shell after claude exits, so it has the same login as you (claude
+does not pass an environment login token on to its hooks).
 """
 
 import json
@@ -52,7 +54,10 @@ def summarize(text: str) -> str:
          "--no-session-persistence", "--system-prompt", PROMPT, "--tools", ""],
         input=f"<session>\n{text}\n</session>", capture_output=True,
         text=True, timeout=90)
-    return done.stdout.strip() if done.returncode == 0 else ""
+    if done.returncode != 0:
+        sys.exit(f"claude failed ({done.returncode}): "
+                 f"{(done.stderr or done.stdout).strip()}")
+    return done.stdout.strip()
 
 
 def write_sidecar(session_dir: Path, phrase: str) -> None:
@@ -67,20 +72,20 @@ def write_sidecar(session_dir: Path, phrase: str) -> None:
     (session_dir.parent / f"{session_dir.name}_{name}.md").touch()
 
 
+def find_transcript(session_dir: Path) -> Path | None:
+    """The newest transcript claude saved for sessions started in session_dir."""
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    project = re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(session_dir))
+    found = (config / "projects" / project).glob("*.jsonl")
+    return max(found, key=lambda p: p.stat().st_mtime, default=None)
+
+
 def main() -> None:
-    if sys.argv[1:2] == ["--worker"]:
-        transcript, session_dir = map(Path, sys.argv[2:4])
-        text = session_text(transcript)
-        if text:
-            write_sidecar(session_dir, summarize(text))
-        return
-    session_dir = os.environ.get("QC_DIR")
-    transcript = json.load(sys.stdin).get("transcript_path")
-    if session_dir and transcript:
-        subprocess.Popen(
-            [sys.executable, __file__, "--worker", transcript, session_dir],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, start_new_session=True)
+    session_dir = Path(sys.argv[1])
+    transcript = find_transcript(session_dir)
+    text = session_text(transcript) if transcript else ""
+    if text:
+        write_sidecar(session_dir, summarize(text))
 
 
 if __name__ == "__main__":

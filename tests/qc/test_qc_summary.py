@@ -1,6 +1,9 @@
 import importlib.util
 import json
+import os
+import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -55,6 +58,33 @@ class QcSummaryTest(unittest.TestCase):
     def test_empty_phrase_writes_nothing(self):
         qc.write_sidecar(self.session, " ?! ")
         self.assertEqual(self.names(), [])
+
+    def test_qc_writes_sidecar_after_claude_exits(self):
+        home = self.root
+        fake = home / "bin/claude"
+        fake.parent.mkdir()
+        # as a session: save a transcript; with -p: answer with a phrase
+        fake.write_text("""#!/bin/sh
+if [ "$1" = -p ]; then echo "Fake phrase"; exit; fi
+p="$HOME/.claude/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
+mkdir -p "$p"
+echo '{"type":"user","message":{"content":"hi"}}' > "$p/s.jsonl"
+""")
+        fake.chmod(0o755)
+        dotfiles = home / ".config/dotfiles"
+        dotfiles.mkdir(parents=True)
+        (dotfiles / "qc_summary.py").symlink_to(SCRIPT)
+        env = {"HOME": str(home), "PATH": f"{fake.parent}:{os.environ['PATH']}",
+               "PYTHONDONTWRITEBYTECODE": "1"}
+        functions = SCRIPT.parent / "functions.d/base.sh"
+        subprocess.run(["bash", "-c", f'. "{functions}"; qc'], env=env,
+                       check=True, capture_output=True)
+        temp = home / "Main/Everything/temp"
+        for _ in range(100):
+            if list(temp.glob("*_fake_phrase.md")):
+                return
+            time.sleep(0.1)
+        self.fail("no sidecar")
 
 
 if __name__ == "__main__":
