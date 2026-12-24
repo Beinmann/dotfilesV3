@@ -222,18 +222,46 @@ mkcdir () {
 }
 
 # Quick throwaway Claude session (haiku) in a fresh timestamped dir under
-# ~/Main/Everything/temp. The shell stays in that dir after claude exits.
-# Arguments go to claude, e.g. `qc "one-off question"`. After claude exits,
-# qc_summary.py adds an empty "<dir>_<phrase>.md" sidecar next to the dir, in
-# the background (errors: ~/.cache/qc_summary.log). Closing the terminal
-# instead of exiting claude gives no sidecar.
+# ~/Main/Everything/temp, told to answer briefly and to change nothing unless
+# asked. Arguments go to claude, e.g. `qc "one-off question"`. After claude
+# exits it asks whether to keep the session (default yes):
+#   yes: the shell stays in the dir, and qc_summary.py adds an empty
+#        "<dir>_<phrase>.md" sidecar next to it, in the background (errors:
+#        ~/.cache/qc_summary.log)
+#   n:   qc_discard.py deletes the dir and claude's saved session
+# Closing the terminal instead of exiting claude keeps it, without a sidecar.
+_QC_PROMPT='This is a quick-question session. Answer immediately and briefly.
+- Asked for a command or syntax (also tersely, e.g. "bash format /dev/sdX to FAT"): reply with the command in a code block and run nothing, not even checks. If it destroys data, put one short warning line starting with ⚠️ before it.
+- Asked a question that needs current or local facts (latest releases, free disk space): look it up yourself with web search or read-only commands, without asking first.
+- Change something (write, delete, install, configure, format, send) only when the user explicitly tells you to do it.'
+
 qc() {
-    local dir status
-    dir="$HOME/Main/Everything/temp/$(date +%Y-%m-%d-%H%M%S)"
-    mkdir -p -- "$dir" "$HOME/.cache" &&
+    local dir base n=1 status reply=
+    base="$HOME/Main/Everything/temp/$(date +%Y-%m-%d-%H%M%S)"
+    dir=$base
+    mkdir -p -- "${base%/*}" "$HOME/.cache" || return
+    # never reuse a dir: answering "n" below deletes it
+    until mkdir -- "$dir" 2>/dev/null; do
+        [ -e "$dir" ] || { mkdir -- "$dir"; return 1; }
+        n=$((n + 1))
+        dir=$base-$n
+    done
     builtin cd -- "$dir" || return
-    claude --model haiku "$@"
+    claude --model haiku --allowedTools WebSearch \
+        --append-system-prompt "$_QC_PROMPT" "$@"
     status=$?
+    if [ -t 0 ]; then
+        printf 'Keep this session? [Y/n] '
+        read -r reply || reply=
+    fi
+    case $reply in
+        [nN]|[nN][oO])
+            if python3 "$HOME/.config/dotfiles/qc_discard.py" "$dir"; then
+                builtin cd -- "${dir%/*}"
+                return "$status"
+            fi
+            echo "Session kept." ;;
+    esac
     setsid -f python3 "$HOME/.config/dotfiles/qc_summary.py" "$dir" \
         </dev/null >/dev/null 2>>"$HOME/.cache/qc_summary.log"
     return "$status"
