@@ -93,3 +93,8 @@ let mapleader=" "
 " Yank to end of line (like D)
 " nnoremap Y y$
 " set colorcolumn=80     " Highlight column 80 as a text width guide
+
+" Settings for this machine only (not tracked)
+if filereadable(expand("~/.vimrc.local"))
+  source ~/.vimrc.local
+endif
