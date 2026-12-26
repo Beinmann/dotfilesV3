@@ -33,7 +33,6 @@ additional_packages=(
   dunst
   ffmpeg
   curl
-  git-credential-oauth
   ripgrep
   make
   fzf

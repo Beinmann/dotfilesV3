@@ -6,7 +6,6 @@
 
 [credential]
 	helper = cache --timeout 21600
-	helper = oauth
 	# helper = /usr/share/doc/git/contrib/credential/libsecret/git-credential-libsecret
 	# timeout = 10
 [init]
