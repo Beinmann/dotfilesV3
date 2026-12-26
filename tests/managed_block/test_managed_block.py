@@ -151,3 +151,35 @@ class ProfileTest(unittest.TestCase):
         self.run_manage(True)
         with open(self.path) as f:
             self.assertEqual(f.read(), "umask 022\n")
+
+
+class ClaudeMdTest(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = os.path.join(tmp.name, "CLAUDE.md")
+
+    def run_manage(self, deinit):
+        with mock.patch("os.path.expanduser", return_value=self.path):
+            ios.StowHelper.manage_claude_md(mock.Mock(), deinit=deinit)
+
+    def read(self):
+        with open(self.path) as f:
+            return f.read()
+
+    def test_import_added_once_with_html_markers_and_removed(self):
+        original = "<!-- other:begin -->\n# Mine\n<!-- other:end -->\n"
+        with open(self.path, "w") as f:
+            f.write(original)
+        self.run_manage(False)
+        self.run_manage(False)
+        self.assertEqual(
+            self.read(),
+            original + "\n<!-- >>> dotfiles >>> -->\n" + ios.CLAUDE_MD_BLOCK
+            + "<!-- <<< dotfiles <<< -->\n")
+        self.run_manage(True)
+        self.assertEqual(self.read(), original)
+
+    def test_imported_file_exists_in_ai_module(self):
+        rel = ios.CLAUDE_MD_BLOCK.strip().removeprefix("@~/")
+        self.assertTrue(os.path.isfile(os.path.join(REPO, "modules", "ai", rel)))

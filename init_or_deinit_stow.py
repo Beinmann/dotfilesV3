@@ -99,7 +99,14 @@ BASHRC_BLOCK = """\
 PROFILE_BLOCK = """\
 [ -f ~/.config/dotfiles/profile.sh ] && . ~/.config/dotfiles/profile.sh
 """
+CLAUDE_MD_BLOCK = """\
+@~/.config/dotfiles/claude/global.md
+"""
 BLOCK_NAME = "dotfiles"
+# (prefix, suffix) of the marker lines: shell comments by default, HTML
+# comments for Markdown files, where "#" would be a heading.
+SHELL_COMMENT = ("#", "")
+MARKDOWN_COMMENT = ("<!--", " -->")
 BACKUP_SUFFIX = ".pre-dotfiles"
 
 
@@ -107,11 +114,12 @@ class ManagedBlockError(Exception):
     pass
 
 
-def block_markers(name=BLOCK_NAME):
-    return f"# >>> {name} >>>", f"# <<< {name} <<<"
+def block_markers(name=BLOCK_NAME, comment=SHELL_COMMENT):
+    prefix, suffix = comment
+    return f"{prefix} >>> {name} >>>{suffix}", f"{prefix} <<< {name} <<<{suffix}"
 
 
-def add_managed_block(path, block, name=BLOCK_NAME):
+def add_managed_block(path, block, name=BLOCK_NAME, comment=SHELL_COMMENT):
     """Append a marked block to the end of `path`; return what was done.
 
     Idempotent. A missing file is created containing only the block (never
@@ -119,7 +127,7 @@ def add_managed_block(path, block, name=BLOCK_NAME):
     `path` + BACKUP_SUFFIX and its lines are never modified. Refuses to
     write through a symlink.
     """
-    begin, end = block_markers(name)
+    begin, end = block_markers(name, comment)
     if os.path.islink(path):
         raise ManagedBlockError(
             f"{path} is a symlink (probably a stow link into this repo); "
@@ -148,9 +156,9 @@ def add_managed_block(path, block, name=BLOCK_NAME):
     return "added"
 
 
-def remove_managed_block(path, name=BLOCK_NAME):
+def remove_managed_block(path, name=BLOCK_NAME, comment=SHELL_COMMENT):
     """Remove only the marked block (and the blank line before it)."""
-    begin, end = block_markers(name)
+    begin, end = block_markers(name, comment)
     if os.path.islink(path) or not os.path.isfile(path):
         return "absent"
     with open(path) as f:
@@ -206,6 +214,22 @@ class StowHelper:
             return
         try:
             result = add_managed_block(path, PROFILE_BLOCK)
+        except ManagedBlockError as e:
+            print(f"Error: {e}")
+            return
+        if result == "added":
+            print(f"Added the dotfiles block to {path}")
+
+    def manage_claude_md(self, deinit):
+        # Only an import line goes into the user's own CLAUDE.md; the text
+        # itself is stowed, so a pull updates it without running this again.
+        path = os.path.expanduser("~/.claude/CLAUDE.md")
+        if deinit:
+            if remove_managed_block(path, comment=MARKDOWN_COMMENT) == "removed":
+                print(f"Removed the dotfiles block from {path}")
+            return
+        try:
+            result = add_managed_block(path, CLAUDE_MD_BLOCK, comment=MARKDOWN_COMMENT)
         except ManagedBlockError as e:
             print(f"Error: {e}")
             return
@@ -381,8 +405,10 @@ class StowHelper:
             self.manage_bashrc(self.args.deinit)
             self.manage_profile(self.args.deinit)
 
-        if not self.args.deinit and "ai" in home_modules:
-            self.sync_claude_settings()
+        if "ai" in home_modules:
+            self.manage_claude_md(self.args.deinit)
+            if not self.args.deinit:
+                self.sync_claude_settings()
 
     def sync_claude_settings(self):
         # ~/.claude/settings.json isn't stowed (Claude Code writes to it);
