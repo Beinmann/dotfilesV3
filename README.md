@@ -100,6 +100,11 @@ python3 sync_claude_settings.py             # apply; asks before overriding loca
 
 See `claude_settings/README.md` for how defaults and enforced settings differ.
 
+**Global agent instructions (`ai` module):** the stow helper adds a marked
+block to `~/.claude/CLAUDE.md` that only imports the stowed
+`~/.config/dotfiles/claude/global.md`; `-D` removes the block. The rest of the
+file is left alone.
+
 ---
 
 ## Modules
@@ -111,7 +116,7 @@ See `claude_settings/README.md` for how defaults and enforced settings differ.
 | `nvim` | Neovim configuration (submodule pointing to a separate nvim config repo). |
 | `vim` | Vim configuration for when neovim isn't available. |
 | `services` | Systemd user services. |
-| `ai` | AI tooling — Claude usage monitor script, notification hook script and shell alias (Claude settings: see `claude_settings/`). Opt-in: only activate on machines where you use Claude. |
+| `ai` | AI tooling — Claude usage monitor script, notification hook script and shell alias, global agent instructions (Claude settings: see `claude_settings/`). Opt-in: only activate on machines where you use Claude. |
 | `laptop_adaptations` | Laptop-specific tweaks (touchpad natural scrolling, tapping). Opt-in: activate on laptops alongside `base` (and `i3` on a laptop desktop). |
 
 ### Module conventions
