@@ -176,12 +176,16 @@ def cmd_goto(args: argparse.Namespace) -> int:
         return 0
 
     if args.query.isdigit():
+        reason = args.query
         try:
-            reason = goto.id_prefix(args.query, args.year)
+            if args.year is not None:
+                reason = f"{goto.year_prefix(args.year)}{int(args.query):04d}"
+            matches = [(b, e) for b in bases for e in goto.find_by_id(b, args.query, args.year)]
         except ValueError:
             print(f"{prog}: invalid year '{args.year}' - use e.g. 25 or 2025", file=sys.stderr)
             return 1
-        matches = [(b, e) for b in bases for e in goto.find_by_id(b, reason)]
+        # newest year first in the picker (stable: otherwise the order stays)
+        matches.sort(key=lambda m: os.path.basename(m[1])[:2], reverse=True)
     else:
         if args.year is not None:
             print(f"{prog}: a year only goes with a numeric id (quote text with spaces)",
@@ -491,10 +495,6 @@ def cmd_new(args: argparse.Namespace) -> int:
         print(f"{prog}: {e}", file=sys.stderr)
         return 1
 
-    if p.rolled_over:
-        print(f"{prog}: year prefix rolled over (highest existing entry is '{p.rolled_over}', "
-              f"current year is '{p.entry[:2]}') - starting sequence over at 0001",
-              file=sys.stderr)
     words = new.snake(new.split_tags(args.description, args.tags)[0]).split("_")
     if len(words) > 1 and check.SHORT_WORD_RE.match(words[-1]):
         print(f"{prog}: note: description ends in \"_{words[-1]}\", did you mean tag "
@@ -862,7 +862,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("goto", help="print one entry dir, by id or sidecar text (used by ge/gel)",
                        description="Print the path of one \"<yy><seq>[-suffix]\" entry dir. "
                        "A numeric QUERY is an id (\"1\" -> \"<yy>0001\", YEAR as 25 or 2025, "
-                       "default this year); other text is matched against sidecar file names "
+                       "default every year, newest listed first); other text is matched against sidecar file names "
                        "(any case). Searches the \"e\" bashmark dir by default. A single match "
                        "is printed directly, several are offered in fzf; without QUERY the "
                        "searched dir itself is printed. Read-only; ge and gel wrap this to cd there.")
@@ -880,7 +880,7 @@ def build_parser() -> argparse.ArgumentParser:
                        description="Statistics over the \"<yy><seq>[-suffix]\" entries and "
                        "\"<entry>_<description>[_@tag...]\" sidecars of every Everything dir: "
                        "entry counts (total, distinct ids, per year), entries and id range per "
-                       "suffix (split by year, since seq restarts every year) and tag usage. "
+                       "suffix (split by year) and tag usage. "
                        "One combined total by default. Read-only; problems such as missing "
                        "sidecars are left to the checker. " + LIST_NOTE)
     p.add_argument("--dir", metavar="TEXT",
@@ -912,8 +912,8 @@ def build_parser() -> argparse.ArgumentParser:
                        description="Create the next \"<yy><seq>[-suffix]\" entry dir in an "
                        "Everything dir (the current dir by default) plus its empty sidecar "
                        "\"<entry>_<description>[_@tag...].md\", and print the new dir's "
-                       "path. seq is one past the highest id there and restarts at 0001 in a "
-                       "new year. In an empty dir it creates the first entry (after asking, if "
+                       "path. seq is one past the highest seq there, of any year (a new "
+                       "year does not restart it). In an empty dir it creates the first entry (after asking, if "
                        "the dir name has no \"everything\" in it; without a terminal that "
                        "needs --yes); a dir with other files but no entries is refused. The "
                        "suffix is the one in the dir's \".mynew-suffix\", else the content of "

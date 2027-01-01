@@ -10,7 +10,7 @@ own instructions win over anything here (E3).
   only by its ID, `<yy><seq>[-suffix]`, so its path stays stable. An empty
   sidecar `.md` next to it holds the name and tags in its filename:
   `<id>_<description>[_@tag...].md`. Refer to entries by their full ID,
-  including the year: low numbers repeat every year.
+  including the year: up to 2026 numbers restarted each year, so low ones repeat.
 - **E2:** An entry can be almost anything: a single text file or image, a
   collection, a backup, a VM directory with its own nested Everything
   directory, or a project. Don't assume it is a project. If it is one, it is

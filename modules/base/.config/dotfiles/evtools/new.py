@@ -2,8 +2,8 @@
 
 The new entry is the dir "<yy><seq>[-suffix]" plus an empty sidecar
 "<entry>_<description>[_@tag...].md" next to it (see entries.py). seq is one
-past the highest id in the dir (whatever its suffix) and restarts at 0001
-when the year changes. An empty dir gets seq 0001 (the CLI confirms first
+past the highest seq in the dir (whatever its year and suffix): it keeps
+growing across years, so a seq alone names one entry. An empty dir gets seq 0001 (the CLI confirms first
 if its name doesn't contain "everything"). The suffix is kept in the dir's
 ".mynew-suffix" file; if there is none, it comes from ~/.devbox_id, and
 only if that is missing too is it asked for.
@@ -34,7 +34,6 @@ class Plan:
     dir: str
     entry: str       # e.g. "260004-nry"
     sidecar: str     # e.g. "260004-nry_fire_drill_@ai.md"
-    rolled_over: str | None  # the previous year prefix, if seq restarted at 0001
 
 
 def current_year() -> str:
@@ -109,15 +108,16 @@ def plan(everything_dir: str, description: str, tags: list[str], suffix: str,
          year: str) -> Plan:
     """Work out the next entry without touching anything; Refusal if there's none."""
     found = entries.list_entries(everything_dir)
-    latest = None
     if found:
         latest = max(found, key=lambda e: e.id)
         if latest.yy > year:
             raise Refusal(f"highest entry '{latest.name}' is from a later year than this one "
                           f"('{year}'), refusing")
-        seq = int(latest.seq) + 1 if latest.yy == year else 1
+        # ponytail: no wrap-around after 9999, decide how when a dir gets there
+        highest = max(found, key=lambda e: e.seq)
+        seq = int(highest.seq) + 1
         if seq > 9999:
-            raise Refusal(f"no ids left for 20{year} after '{latest.name}', refusing")
+            raise Refusal(f"no ids left after '{highest.name}', refusing")
     else:
         others = other_files(everything_dir)
         if others:
@@ -144,8 +144,7 @@ def plan(everything_dir: str, description: str, tags: list[str], suffix: str,
                    if n == entry or n.startswith(entry + "_"))
     if taken:
         raise Refusal(f"'{taken[0]}' already exists, refusing to touch it")
-    rolled = latest.yy if latest and latest.yy != year else None
-    return Plan(everything_dir, entry, sidecar, rolled)
+    return Plan(everything_dir, entry, sidecar)
 
 
 def create(p: Plan, save_suffix: str | None, replace_suffix: bool = False) -> str:
