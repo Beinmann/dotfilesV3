@@ -176,11 +176,13 @@ def cmd_goto(args: argparse.Namespace) -> int:
         return 0
 
     if args.query.isdigit():
-        reason = args.query
+        reason, seq, year = args.query, args.query, args.year
+        if year is None and len(seq) == 6:  # a full "<yy><seq>": seq stops at 9999
+            year, seq = seq[:2], seq[2:]
         try:
             if args.year is not None:
-                reason = f"{goto.year_prefix(args.year)}{int(args.query):04d}"
-            matches = [(b, e) for b in bases for e in goto.find_by_id(b, args.query, args.year)]
+                reason = f"{goto.year_prefix(year)}{int(seq):04d}"
+            matches = [(b, e) for b in bases for e in goto.find_by_id(b, seq, year)]
         except ValueError:
             print(f"{prog}: invalid year '{args.year}' - use e.g. 25 or 2025", file=sys.stderr)
             return 1
@@ -862,7 +864,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("goto", help="print one entry dir, by id or sidecar text (used by ge/gel)",
                        description="Print the path of one \"<yy><seq>[-suffix]\" entry dir. "
                        "A numeric QUERY is an id (\"1\" -> \"<yy>0001\", YEAR as 25 or 2025, "
-                       "default every year, newest listed first); other text is matched against sidecar file names "
+                       "default every year, newest listed first; six digits are a full "
+                       "\"<yy><seq>\"); other text is matched against sidecar file names "
                        "(any case). Searches the \"e\" bashmark dir by default. A single match "
                        "is printed directly, several are offered in fzf; without QUERY the "
                        "searched dir itself is printed. Read-only; ge and gel wrap this to cd there.")
