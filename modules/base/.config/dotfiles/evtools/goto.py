@@ -1,20 +1,17 @@
 """Find entries inside Everything dirs by id or by text (what ge/gel jump to).
 
-An id "1" with year "25" means the entry "250001[-suffix]"; text is matched
-case-insensitively against sidecar file names "<entry>_<description>...md"
+An id "1" with year "25" means the entry "250001[-suffix]", without a year
+"<any yy>0001[-suffix]"; text is matched case-insensitively against sidecar file names "<entry>_<description>...md"
 (see entries.py). Everything here is read-only.
 """
 
-import datetime
 import fnmatch
 import os
 import re
 
 
-def year_prefix(year_arg: str | None) -> str:
-    """Two-digit year from "25", "2025" or None (this year); ValueError otherwise."""
-    if year_arg is None:
-        return datetime.date.today().strftime("%y")
+def year_prefix(year_arg: str) -> str:
+    """Two-digit year from "25" or "2025"; ValueError otherwise."""
     if re.fullmatch(r"[0-9]{4}", year_arg):
         return year_arg[2:]
     if re.fullmatch(r"[0-9]{2}", year_arg):
@@ -22,9 +19,15 @@ def year_prefix(year_arg: str | None) -> str:
     raise ValueError(year_arg)
 
 
-def id_prefix(entry_id: str, year_arg: str | None) -> str:
-    """The "<yy><seq>" to look for, e.g. ("1", "25") -> "250001"."""
-    return f"{year_prefix(year_arg)}{int(entry_id):04d}"
+def find_by_id(base: str, entry_id: str, year_arg: str | None) -> list[str]:
+    """Entry dirs "<yy><seq>[-suffix]" with this seq directly inside `base`.
+
+    Without `year_arg` every year matches. ValueError for a malformed year.
+    """
+    yy = "[0-9]{2}" if year_arg is None else year_prefix(year_arg)
+    pattern = re.compile(rf"{yy}{int(entry_id):04d}(-[A-Za-z0-9]+)?")
+    return [os.path.join(base, n) for n in _names(base)
+            if pattern.fullmatch(n) and os.path.isdir(os.path.join(base, n))]
 
 
 def _names(base: str) -> list[str]:
@@ -33,13 +36,6 @@ def _names(base: str) -> list[str]:
         return sorted(n for n in os.listdir(base) if not n.startswith("."))
     except OSError:
         return []
-
-
-def find_by_id(base: str, prefix: str) -> list[str]:
-    """Entry dirs "<prefix>" or "<prefix>-<suffix>" directly inside `base`."""
-    pattern = re.compile(rf"{re.escape(prefix)}(-[A-Za-z0-9]+)?")
-    return [os.path.join(base, n) for n in _names(base)
-            if pattern.fullmatch(n) and os.path.isdir(os.path.join(base, n))]
 
 
 def find_by_text(base: str, needle: str) -> list[str]:

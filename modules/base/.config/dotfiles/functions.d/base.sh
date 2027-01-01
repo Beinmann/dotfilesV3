@@ -358,7 +358,7 @@ _ge_cd() {
 # Usage: ge [-a|--all] <id> [year]
 #        ge [-a|--all] <text>
 #        ge                -> the "e" dir itself
-#   ge 1        -> ~/Main/Everything/<currentyear>0001[-suffix]
+#   ge 1        -> ~/Main/Everything/<any year>0001[-suffix] (several years: fzf)
 #   ge 1 25     -> .../250001[-suffix]
 #   ge 1 2025   -> .../250001[-suffix]
 #   ge fire     -> greps sidecars for "fire"

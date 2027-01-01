@@ -467,9 +467,8 @@ class GotoCommandTest(TreeTest):
         return run
 
     def test_year_prefix(self):
-        self.assertEqual(goto.id_prefix("1", "25"), "250001")
-        self.assertEqual(goto.id_prefix("0012", "2025"), "250012")
-        self.assertEqual(goto.year_prefix(None), time.strftime("%y"))
+        self.assertEqual(goto.year_prefix("25"), "25")
+        self.assertEqual(goto.year_prefix("2025"), "25")
         with self.assertRaises(ValueError):
             goto.year_prefix("225")
 
@@ -496,6 +495,19 @@ class GotoCommandTest(TreeTest):
             "260001-abc\t" + self.p("Main", "Everything", "260001-abc"),
             "260001-gel\t" + self.p("Main", "Everything", "260001-gel")])
         self.assertIn("--prompt=ge: multiple matches for '260001' > ", cmd)
+
+    def test_id_without_year_matches_every_year(self):
+        rc, out, _ = self.run_cli("goto", "3")  # only 2025 has a 3
+        self.assertEqual((rc, out), (0, self.p(self.main, "250003-nry") + "\n"))
+        calls = []
+        with mock.patch("shutil.which", return_value="/usr/bin/fzf"), \
+                mock.patch("subprocess.run", side_effect=self.fake_fzf("250001", calls)):
+            rc, out, _ = self.run_cli("goto", "--label", "ge", "1")
+        self.assertEqual((rc, out), (0, self.p(self.main, "250001") + "\n"))
+        cmd, fed = calls[0]
+        self.assertEqual([line.split("\t")[-1] for line in fed.splitlines()],
+                         [self.p(self.main, n) for n in ("260001-abc", "260001-gel", "250001")])
+        self.assertIn("--prompt=ge: multiple matches for '1' > ", cmd)
 
     def test_text_search(self):
         calls = []
@@ -1070,20 +1082,15 @@ class NewCommandTest(TreeTest):
         self.assertEqual(out, os.path.join(self.ev, "260003") + "\n")
 
     def test_next_id_is_past_highest_of_any_suffix(self):
-        self.mk("260001-nry", "260007-abc", "260003", "250099-nry", "temp", "notes")
+        self.mk("260001-nry", "260007-abc", "260003", "250005-nry", "temp", "notes")
         self.suffix_file("nry")
         rc, out, err = self.run_new("n")
         self.assertEqual((rc, out), (0, os.path.join(self.ev, "260008-nry") + "\n"))
-        self.assertNotIn("rolled over", err)
 
-    def test_year_rollover(self):
-        self.mk("250041-nry", "250042-abc")
-        self.suffix_file("nry")
-        rc, out, err = self.run_new("n")
-        self.assertEqual((rc, out), (0, os.path.join(self.ev, "260001-nry") + "\n"))
-        self.assertIn("everything new: year prefix rolled over (highest "
-                      "existing entry is '25', current year is '26') - starting sequence over "
-                      "at 0001\n", err)
+    def test_seq_keeps_growing_across_years(self):
+        self.mk("250042", "260003")
+        rc, out, _ = self.run_new("x", "--suffix", "nry")
+        self.assertEqual((rc, out), (0, os.path.join(self.ev, "260043-nry") + "\n"))
 
     def test_description_and_tags(self):
         self.mk("260001")
@@ -1190,7 +1197,7 @@ class NewCommandTest(TreeTest):
         self.mk("269999")
         self.suffix_file("")
         rc, _, err = self.run_new("x")
-        self.assertEqual((rc, err), (1, "everything new: no ids left for 2026 after "
+        self.assertEqual((rc, err), (1, "everything new: no ids left after "
                                         "'269999', refusing\n"))
 
     run_bash = GotoCommandTest.run_bash
@@ -1232,7 +1239,6 @@ class NewCommandTest(TreeTest):
     def test_empty_everything_dir_gets_its_first_entry(self):
         rc, out, err = self.run_new("First idea", "ai", stdin="nry\n")
         self.assertEqual((rc, out), (0, os.path.join(self.ev, "260001-nry") + "\n"))
-        self.assertNotIn("year prefix rolled over", err)
         self.assertEqual(self.names(), [".mynew-suffix", "260001-nry", "260001-nry_First_idea_@ai.md"])
 
     def test_dir_with_only_a_suffix_file_counts_as_empty(self):

@@ -20,7 +20,7 @@ def _json_suffix(name: str) -> str | None:
 @dataclass
 class SuffixStats:
     entries: int = 0
-    # yy -> (lowest seq, highest seq); seq restarts every year
+    # yy -> (lowest seq, highest seq)
     ranges: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
