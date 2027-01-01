@@ -361,6 +361,7 @@ _ge_cd() {
 #   ge 1        -> ~/Main/Everything/<any year>0001[-suffix] (several years: fzf)
 #   ge 1 25     -> .../250001[-suffix]
 #   ge 1 2025   -> .../250001[-suffix]
+#   ge 250001   -> .../250001[-suffix]
 #   ge fire     -> greps sidecars for "fire"
 #   ge -a fire  -> greps sidecars in every Everything dir
 ge() {

@@ -509,6 +509,12 @@ class GotoCommandTest(TreeTest):
                          [self.p(self.main, n) for n in ("260001-abc", "260001-gel", "250001")])
         self.assertIn("--prompt=ge: multiple matches for '1' > ", cmd)
 
+    def test_full_id(self):
+        rc, out, _ = self.run_cli("goto", "250001")
+        self.assertEqual((rc, out), (0, self.p(self.main, "250001") + "\n"))
+        rc, _, err = self.run_cli("goto", "--label", "ge", "240001")
+        self.assertEqual((rc, err), (1, "ge: no entry matching '240001' found\n"))
+
     def test_text_search(self):
         calls = []
         with mock.patch("shutil.which", return_value="/usr/bin/fzf"), \
